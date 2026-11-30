@@ -57,6 +57,21 @@ Right-click the tray icon for: Full-screen mode, Layouts, **Show position indica
 
 Settings are saved in `%APPDATA%\Reel\settings.txt`.
 
+## Chrome tabs side by side (Reel Tabs extension)
+
+Reel moves windows, and Chrome tabs live inside one window, so the companion extension in
+`chrome-extension/` pops tabs out into their own windows for Reel to lay out:
+
+| Keys (in Chrome) | Action |
+|---|---|
+| Alt+Shift+D | Pop the current tab (or every Ctrl+clicked tab) out into its own window |
+| Alt+Shift+G | Gather popped-out tabs back into this window |
+| (set your own) | Pop every tab in this window out |
+
+Install: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, pick the
+`chrome-extension` folder. Change keys at `chrome://extensions/shortcuts`. It needs no access to
+your pages or URLs.
+
 ## Current limits (v0.1)
 
 - Primary monitor only; windows on other monitors are left alone.
@@ -64,6 +79,7 @@ Settings are saved in `%APPDATA%\Reel\settings.txt`.
   (unless Reel itself runs as administrator).
 - Swipe needs a Windows Precision Touchpad (most laptops since 2016).
 - No tab bar for stacks yet, no settings file yet.
+
 
 
 

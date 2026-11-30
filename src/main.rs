@@ -139,6 +139,17 @@ unsafe extern "system" fn console_ctrl(_ctrl: u32) -> BOOL {
     true.into()
 }
 
+/// Reel's icon (resource 1, embedded by build.rs) at the given system-metric size.
+fn app_icon(cx: SYSTEM_METRICS_INDEX, cy: SYSTEM_METRICS_INDEX) -> HICON {
+    unsafe {
+        let instance = GetModuleHandleW(None).ok().map(Into::into);
+        LoadImageW(instance, PCWSTR(1 as *const u16), IMAGE_ICON, GetSystemMetrics(cx), GetSystemMetrics(cy), LR_DEFAULTCOLOR)
+            .map(|h| HICON(h.0))
+            .or_else(|_| LoadIconW(None, IDI_APPLICATION))
+            .unwrap_or_default()
+    }
+}
+
 fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
     let mut nid = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -148,7 +159,7 @@ fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
     };
     nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY;
-    nid.hIcon = unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default();
+    nid.hIcon = app_icon(SM_CXSMICON, SM_CYSMICON);
     let tip: Vec<u16> = "Reel - scrolling windows".encode_utf16().collect();
     nid.szTip[..tip.len()].copy_from_slice(&tip);
     nid
@@ -350,6 +361,7 @@ fn main() -> windows::core::Result<()> {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
             lpszClassName: class,
+            hIcon: app_icon(SM_CXICON, SM_CYICON),
             ..Default::default()
         };
         RegisterClassW(&wc);
