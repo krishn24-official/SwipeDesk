@@ -1,6 +1,6 @@
 //! Reel's state machine: reacts to window events and shortcuts, keeps the strip laid out.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -11,6 +11,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::gesture::Swipe;
+use crate::overlay;
+use crate::settings::Settings;
 use crate::strip::{Id, PRESETS, Rect, Strip, snap_width};
 use crate::win;
 
@@ -47,30 +49,10 @@ pub enum Cmd {
     Layout(usize),
     /// Every window full screen (swipe flips between them like pages), or back to halves.
     ToggleFullScreenMode,
-}
-
-/// Tiny settings file: %APPDATA%\Reel\settings.txt
-mod settings {
-    use std::path::PathBuf;
-
-    fn path() -> Option<PathBuf> {
-        Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Reel").join("settings.txt"))
-    }
-
-    pub fn load_full_screen() -> bool {
-        path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .is_some_and(|s| s.lines().any(|l| l.trim() == "full_screen_mode=true"))
-    }
-
-    pub fn save_full_screen(on: bool) {
-        if let Some(p) = path() {
-            if let Some(dir) = p.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let _ = std::fs::write(p, format!("full_screen_mode={on}\n"));
-        }
-    }
+    /// Take the active window off the strip so it floats freely, or put it back.
+    ToggleFloat,
+    /// Show/hide the position indicator (mini-map).
+    ToggleIndicator,
 }
 
 struct Anim {
@@ -91,7 +73,10 @@ pub struct App {
     dragging: Option<Id>,
     swiping: bool,
     swipe_dirty: bool,
-    pub full_screen_mode: bool,
+    pub settings: Settings,
+    /// Windows the user took off the strip; never re-adopted while they exist.
+    floating: HashSet<Id>,
+    last_snapshot: Option<overlay::Snapshot>,
 }
 
 macro_rules! log {
@@ -112,16 +97,18 @@ impl App {
             dragging: None,
             swiping: false,
             swipe_dirty: false,
-            full_screen_mode: settings::load_full_screen(),
+            settings: Settings::load(),
+            floating: HashSet::new(),
+            last_snapshot: None,
         }
     }
 
     fn new_window_width(&self) -> f32 {
-        if self.full_screen_mode { 1.0 } else { NEW_WINDOW_WIDTH }
+        if self.settings.full_screen_mode { 1.0 } else { NEW_WINDOW_WIDTH }
     }
 
     fn should_manage(&self, id: Id) -> bool {
-        win::is_manageable(id) && win::monitor_of(id) == self.monitor
+        !self.floating.contains(&id) && win::is_manageable(id) && win::monitor_of(id) == self.monitor
     }
 
     /// Adopt every existing window on the primary monitor, ordered by where it sits now.
@@ -133,7 +120,11 @@ impl App {
 
         let candidates: Vec<Id> = win::top_level_windows()
             .into_iter()
-            .filter(|&id| win::is_app_window(id) && win::monitor_of(id) == self.monitor)
+            .filter(|&id| {
+                !self.floating.contains(&id)
+                    && win::is_app_window(id)
+                    && win::monitor_of(id) == self.monitor
+            })
             .collect();
         let (minimized, open): (Vec<Id>, Vec<Id>) =
             candidates.into_iter().partition(|&id| win::is_minimized(id));
@@ -151,7 +142,7 @@ impl App {
         let fg = win::id(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() });
         for (id, _, frac) in found {
             win::remember_original(id);
-            let width = if self.full_screen_mode { 1.0 } else { snap_width(frac) };
+            let width = if self.settings.full_screen_mode { 1.0 } else { snap_width(frac) };
             self.strip.push(id, width);
             if win::is_minimized(id) {
                 self.strip.set_minimized(id, true);
@@ -173,6 +164,8 @@ impl App {
         self.pending.clear();
         self.placed.clear();
         self.strip = Strip::new(GAP);
+        self.last_snapshot = None;
+        overlay::hide();
         win::restore_all_originals();
     }
 
@@ -203,11 +196,11 @@ impl App {
         if let Cmd::ToggleFullScreenMode = cmd {
             // After a grid/layout, the first press just goes back to full-screen pages.
             // Only when everything is already full screen does it turn the mode off.
-            if !self.full_screen_mode || self.strip.is_uniform(1.0) {
-                self.full_screen_mode = !self.full_screen_mode;
-                settings::save_full_screen(self.full_screen_mode);
+            if !self.settings.full_screen_mode || self.strip.is_uniform(1.0) {
+                self.settings.full_screen_mode = !self.settings.full_screen_mode;
+                self.settings.save();
             }
-            log!("mode   full screen: {}", self.full_screen_mode);
+            log!("mode   full screen: {}", self.settings.full_screen_mode);
             self.strip.unstack_all(self.new_window_width());
             // Land on the focused window's own page.
             if let Some(id) = self.strip.focused_window()
@@ -220,9 +213,25 @@ impl App {
             }
             return;
         }
+        if let Cmd::ToggleFloat = cmd {
+            self.toggle_float();
+            return;
+        }
+        if let Cmd::ToggleIndicator = cmd {
+            self.settings.show_indicator = !self.settings.show_indicator;
+            self.settings.save();
+            if self.settings.show_indicator {
+                self.show_indicator();
+            } else {
+                overlay::hide();
+            }
+            return;
+        }
         let s = &mut self.strip;
         let changed = match cmd {
-            Cmd::Layout(_) | Cmd::ToggleFullScreenMode => false,
+            Cmd::Layout(_) | Cmd::ToggleFullScreenMode | Cmd::ToggleFloat | Cmd::ToggleIndicator => {
+                false
+            }
             Cmd::FocusLeft => s.focus_column(-1),
             Cmd::FocusRight => s.focus_column(1),
             Cmd::FocusUp => s.focus_row(-1),
@@ -236,6 +245,35 @@ impl App {
         if changed {
             self.relayout(true);
             self.focus_current();
+        }
+    }
+
+    /// Float the active window (off the strip, centred, left alone), or dock a floating one back.
+    fn toggle_float(&mut self) {
+        let id = win::foreground();
+        if self.floating.remove(&id) {
+            log!("dock   {:>10x} {}", id, win::title(id));
+            if self.should_manage(id) {
+                win::remember_original(id);
+                self.strip.insert_after_focused(id, self.new_window_width());
+                self.relayout(true);
+                self.focus_current();
+            }
+        } else if self.strip.contains(id) {
+            log!("float  {:>10x} {}", id, win::title(id));
+            if self.strip.is_minimized(id) {
+                win::restore(id);
+            }
+            self.strip.remove(id);
+            self.placed.remove(&id);
+            win::forget_original(id);
+            self.floating.insert(id);
+            // A comfortable size in the middle of the screen, above the strip.
+            let vp = self.viewport;
+            let (w, h) = (vp.w * 3 / 5, vp.h * 7 / 10);
+            win::place(id, Rect { x: vp.x + (vp.w - w) / 2, y: vp.y + (vp.h - h) / 2, w, h });
+            self.relayout(true);
+            win::focus(id);
         }
     }
 
@@ -256,7 +294,7 @@ impl App {
         }
         match event {
             EVENT_SYSTEM_MINIMIZESTART if self.strip.contains(id) => {
-                // Keep its place on the strip; it just takes no space while minimized.
+                // Keep its spot on the strip (an empty gap); reaching it again restores it.
                 log!("min    {:>10x}", id);
                 self.strip.set_minimized(id, true);
                 self.relayout(true);
@@ -278,6 +316,9 @@ impl App {
             }
             EVENT_OBJECT_DESTROY | EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => {
                 self.pending.retain(|&(p, _)| p != id);
+                if event == EVENT_OBJECT_DESTROY {
+                    self.floating.remove(&id);
+                }
                 let was_focused = self.strip.focused_window() == Some(id);
                 if self.strip.remove(id) {
                     log!("remove {:>10x}", id);
@@ -500,5 +541,37 @@ impl App {
                 self.placed.insert(p.id, rect);
             }
         }
+        // Only pop the indicator up when something visibly changed.
+        let snap = self.snapshot();
+        if self.settings.show_indicator && self.last_snapshot.as_ref() != Some(&snap) {
+            self.show_indicator();
+        }
+    }
+
+    fn snapshot(&self) -> overlay::Snapshot {
+        let vw = self.viewport.w;
+        overlay::Snapshot {
+            columns: self
+                .strip
+                .columns
+                .iter()
+                .zip(self.strip.spans(vw))
+                .map(|(c, (x, w))| overlay::Column {
+                    x: x as f32,
+                    w: w as f32,
+                    windows: c.windows.iter().map(|&id| self.strip.is_minimized(id)).collect(),
+                })
+                .collect(),
+            focused: self.strip.focused,
+            scroll: self.strip.scroll.round(),
+            view_w: vw as f32,
+            total: self.strip.total_width(vw) as f32,
+        }
+    }
+
+    fn show_indicator(&mut self) {
+        let snap = self.snapshot();
+        self.last_snapshot = Some(snap.clone());
+        overlay::show(snap, self.viewport);
     }
 }

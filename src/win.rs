@@ -168,6 +168,10 @@ pub fn is_app_window(id: Id) -> bool {
     !IGNORED_CLASSES.contains(&class.as_str())
 }
 
+pub fn foreground() -> Id {
+    id(unsafe { GetForegroundWindow() })
+}
+
 pub fn restore(id: Id) {
     unsafe {
         let _ = ShowWindow(hwnd(id), SW_RESTORE);

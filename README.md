@@ -22,6 +22,8 @@ Quitting (tray menu, Ctrl+Alt+Q, or Ctrl+C in the console) puts every window bac
 | Ctrl+Alt+K | Stack window into the column on its left |
 | Ctrl+Alt+U | Unstack window into its own column |
 | Ctrl+Alt+1 ... 8 | Layouts (below) |
+| Ctrl+Alt+Space | Float the active window (off the strip, centred) / put it back |
+| Ctrl+Alt+F | Full-screen mode on/off |
 | Ctrl+Alt+P | Pause / resume (pausing restores windows) |
 | Ctrl+Alt+Q | Quit (restores windows) |
 
@@ -46,6 +48,12 @@ Also in the tray icon menu under **Layouts**.
 Clicking a window, Alt+Tab, or the taskbar also scrolls the strip to that window.
 Resizing a window with the mouse keeps the new width for its column.
 
+## Tray menu
+
+Right-click the tray icon for: Full-screen mode, Layouts, **Show position indicator** (the mini-map that appears at the bottom while the strip moves: blue = focused, hollow = minimized, white frame = what's on screen), **Start with Windows** (release build only), Pause, Quit.
+
+Settings are saved in `%APPDATA%\Reel\settings.txt`.
+
 ## Current limits (v0.1)
 
 - Primary monitor only; windows on other monitors are left alone.
@@ -53,6 +61,7 @@ Resizing a window with the mouse keeps the new width for its column.
   (unless Reel itself runs as administrator).
 - Swipe needs a Windows Precision Touchpad (most laptops since 2016).
 - No tab bar for stacks yet, no settings file yet.
+
 
 
 

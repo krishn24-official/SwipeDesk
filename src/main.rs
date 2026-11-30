@@ -3,6 +3,8 @@
 
 mod app;
 mod gesture;
+mod overlay;
+mod settings;
 mod strip;
 mod win;
 
@@ -19,7 +21,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, RegisterHotKey, VK_DOWN, VK_LEFT,
-    VK_RIGHT, VK_UP,
+    VK_RIGHT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
@@ -34,6 +36,8 @@ const WM_WINEVENT: u32 = WM_APP + 2;
 const MENU_TOGGLE: usize = 1;
 const MENU_QUIT: usize = 2;
 const MENU_FULL_SCREEN: usize = 3;
+const MENU_INDICATOR: usize = 4;
+const MENU_AUTOSTART: usize = 5;
 const MENU_LAYOUT_BASE: usize = 100;
 
 thread_local! {
@@ -63,6 +67,7 @@ const HOTKEYS: &[(HOT_KEY_MODIFIERS, u16, Action, &str)] = &[
     (CA, b'R' as u16, Action::Cmd(Cmd::CycleWidth), "Ctrl+Alt+R       cycle width 1/3 > 1/2 > 2/3 > full"),
     (CA, b'K' as u16, Action::Cmd(Cmd::Stack), "Ctrl+Alt+K       stack window into the column on the left"),
     (CA, b'U' as u16, Action::Cmd(Cmd::Unstack), "Ctrl+Alt+U       unstack window into its own column"),
+    (CA, VK_SPACE.0, Action::Cmd(Cmd::ToggleFloat), "Ctrl+Alt+Space   float the active window (off the strip) / put it back"),
     (CA, b'F' as u16, Action::Cmd(Cmd::ToggleFullScreenMode), "Ctrl+Alt+F       full-screen mode on/off (every window full screen)"),
     (CA, b'1' as u16, Action::Cmd(Cmd::Layout(0)), "Ctrl+Alt+1       layout: full screen"),
     (CA, b'2' as u16, Action::Cmd(Cmd::Layout(1)), "Ctrl+Alt+2       layout: 2 side by side"),
@@ -126,7 +131,9 @@ fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
 }
 
 fn show_tray_menu(hwnd: HWND) {
-    let (enabled, full_screen) = with_app(|a| (a.enabled, a.full_screen_mode)).unwrap_or((true, false));
+    let (enabled, settings) = with_app(|a| (a.enabled, a.settings)).unwrap_or((true, Default::default()));
+    let full_screen = settings.full_screen_mode;
+    let checked = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let toggle = if enabled { w!("Pause tiling\tCtrl+Alt+P") } else { w!("Resume tiling\tCtrl+Alt+P") };
@@ -147,6 +154,24 @@ fn show_tray_menu(hwnd: HWND) {
             let _ = AppendMenuW(menu, MF_POPUP, layouts.0 as usize, w!("Layouts"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         }
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING | checked(settings.show_indicator),
+            MENU_INDICATOR,
+            w!("Show position indicator"),
+        );
+        // The debug build has a console window, so only the release exe should autostart.
+        if cfg!(debug_assertions) {
+            let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, MENU_AUTOSTART, w!("Start with Windows (release build only)"));
+        } else {
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING | checked(settings::autostart::is_enabled()),
+                MENU_AUTOSTART,
+                w!("Start with Windows"),
+            );
+        }
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_TOGGLE, toggle);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit Reel\tCtrl+Alt+Q"));
@@ -165,6 +190,15 @@ fn show_tray_menu(hwnd: HWND) {
             }
             MENU_FULL_SCREEN => {
                 with_app(|a| a.command(Cmd::ToggleFullScreenMode));
+            }
+            MENU_INDICATOR => {
+                with_app(|a| a.command(Cmd::ToggleIndicator));
+            }
+            MENU_AUTOSTART => {
+                let on = !settings::autostart::is_enabled();
+                if !settings::autostart::set(on) {
+                    MessageBoxW(Some(hwnd), w!("Couldn't change the Start with Windows setting."), w!("Reel"), MB_OK | MB_ICONWARNING);
+                }
             }
             n if (MENU_LAYOUT_BASE..MENU_LAYOUT_BASE + strip::PRESETS.len()).contains(&n) => {
                 with_app(|a| a.command(Cmd::Layout(n - MENU_LAYOUT_BASE)));
@@ -286,6 +320,7 @@ fn main() -> windows::core::Result<()> {
         )?
     };
     OWN.store(win::id(hwnd), Ordering::Relaxed);
+    overlay::create();
 
     let hooks: Vec<HWINEVENTHOOK> = [
         (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
