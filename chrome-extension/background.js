@@ -70,6 +70,8 @@ async function gather() {
     null;
 
   let focusTarget = home(current.id) ?? current.id;
+  // Keep showing the page you were looking at when you pressed gather.
+  const keepActive = (current.tabs.find((t) => t.active) || {}).id;
   for (const win of windows) {
     if (!(win.id in map)) continue;
     const dest = home(win.id) ?? fallback;
@@ -82,7 +84,10 @@ async function gather() {
   // Forget windows that were closed some other way.
   for (const id of Object.keys(map)) if (!byId.has(Number(id))) delete map[id];
   await saveMap(map);
-  if (byId.has(focusTarget)) await chrome.windows.update(focusTarget, { focused: true });
+  if (byId.has(focusTarget)) {
+    if (keepActive != null) await chrome.tabs.update(keepActive, { active: true });
+    await chrome.windows.update(focusTarget, { focused: true });
+  }
 }
 
 chrome.commands.onCommand.addListener((command) => {

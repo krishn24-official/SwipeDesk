@@ -44,6 +44,11 @@ function makeChrome(layout) {
       onRemoved: { addListener: (f) => removedListeners.push(f) },
     },
     tabs: {
+      update: async (id, { active }) => {
+        for (const w of windows) {
+          if (w.tabs.some((t) => t.id === id)) w.tabs.forEach((t) => (t.active = active && t.id === id));
+        }
+      },
       move: async (ids, { windowId }) => {
         for (const id of ids) find(windowId).tabs.push(takeTab(id));
         dropEmpty();
@@ -74,7 +79,8 @@ const tabIds = (sim) => sim.windows.map((w) => w.tabs.map((t) => t.id));
   await ext.gather(); // focused = the popped window
   assert.deepStrictEqual(tabIds(sim), [[11, 12, 13]]);
   assert.strictEqual(sim.focusedId(), 1);
-  console.log("ok 1: gather from inside the popped-out window");
+  assert.strictEqual(sim.windows[0].tabs.find((t) => t.active).id, 13); // still on the same page
+  console.log("ok 1: gather from inside the popped-out window, same page stays in view");
 
   // 2. Ctrl+click two tabs, pop both out, gather from the original window.
   sim = makeChrome({ focused: 1, windows: [{ id: 1, tabs: [{ id: 11, active: true, highlighted: true }, { id: 12, highlighted: true }, { id: 13, highlighted: true }, { id: 14 }] }] });
