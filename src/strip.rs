@@ -197,6 +197,16 @@ impl Strip {
         true
     }
 
+    /// Like `focus_column`, but past the last column comes the first (and vice versa).
+    pub fn focus_column_wrapping(&mut self, delta: isize) -> bool {
+        let n = self.columns.len() as isize;
+        if n < 2 {
+            return false;
+        }
+        self.focused = (self.focused as isize + delta).rem_euclid(n) as usize;
+        true
+    }
+
     pub fn focus_row(&mut self, delta: isize) -> bool {
         let Some(col) = self.columns.get_mut(self.focused) else { return false };
         let next = col.focused as isize + delta;
@@ -815,6 +825,21 @@ mod tests {
         assert_eq!(s.columns[0].width, 0.5);
         s.columns[1].width = 1.0;
         assert!(!s.toggle_full_width(3)); // full already, nothing remembered
+    }
+
+    #[test]
+    fn focus_wraps_around_the_ends() {
+        let mut s = strip(&[1, 2, 3, 4]);
+        s.focused = 3;
+        assert!(s.focus_column_wrapping(1));
+        assert_eq!(s.focused_window(), Some(1)); // after 4 comes 1
+        assert!(s.focus_column_wrapping(-1));
+        assert_eq!(s.focused_window(), Some(4)); // before 1 comes 4
+        assert!(s.focus_column_wrapping(1));
+        assert!(s.focus_column_wrapping(1));
+        assert_eq!(s.focused_window(), Some(2)); // normal steps still normal
+        let mut one = strip(&[1]);
+        assert!(!one.focus_column_wrapping(1));
     }
 
     #[test]

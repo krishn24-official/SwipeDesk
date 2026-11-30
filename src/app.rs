@@ -33,6 +33,9 @@ const SETTLE: Duration = Duration::from_millis(120);
 const PARK_MARGIN: i32 = 200;
 /// How much of the release velocity carries on as momentum.
 const FLICK_SECONDS: f32 = 0.15;
+/// Pushing this far (fraction of the screen width) past the end of the strip, then
+/// lifting, wraps around to the other end.
+const WRAP_OVERSCROLL: f32 = 0.25;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Cmd {
@@ -98,6 +101,8 @@ pub struct App {
     last_snapshot: Option<overlay::Snapshot>,
     wheel_acc: i32,
     last_maximize: Option<(Id, Instant)>,
+    /// During a swipe: how far past the ends of the strip the fingers have pushed.
+    overscroll: f32,
 }
 
 macro_rules! log {
@@ -126,6 +131,7 @@ impl App {
             last_snapshot: None,
             wheel_acc: 0,
             last_maximize: None,
+            overscroll: 0.0,
         }
     }
 
@@ -372,8 +378,11 @@ impl App {
             }
             return;
         }
+        let wrap = self.settings.wrap_around;
         let s = &mut self.strip;
         let changed = match cmd {
+            Cmd::FocusLeft if wrap => s.focus_column_wrapping(-1),
+            Cmd::FocusRight if wrap => s.focus_column_wrapping(1),
             Cmd::Layout(_)
             | Cmd::ToggleFullScreenMode
             | Cmd::ToggleFloat
@@ -686,6 +695,7 @@ impl App {
                 }
                 self.stop_anim();
                 self.swiping = true;
+                self.overscroll = 0.0;
                 // Touchpads report >100x/s; apps can't repaint that fast. Move windows once per frame.
                 unsafe {
                     SetTimer(Some(win::hwnd(self.own)), TIMER_SWIPE, FRAME_MS, None);
@@ -693,8 +703,26 @@ impl App {
             }
             Swipe::Move(d) if self.swiping => {
                 let max = self.strip.max_scroll(self.viewport.w);
-                self.strip.scroll = (self.strip.scroll + to_scroll(d)).clamp(0.0, max);
+                let mut delta = to_scroll(d);
+                // Moving back from past the end first undoes the overshoot.
+                if self.overscroll != 0.0 && delta.signum() != self.overscroll.signum() {
+                    let undo = delta.abs().min(self.overscroll.abs()) * delta.signum();
+                    self.overscroll += undo;
+                    delta -= undo;
+                }
+                let wanted = self.strip.scroll + delta;
+                let clamped = wanted.clamp(0.0, max);
+                // How far the fingers push past either end (used to wrap around on release).
+                self.overscroll += wanted - clamped;
+                self.strip.scroll = clamped;
                 self.swipe_dirty = true;
+            }
+            Swipe::End(_) if self.swiping && self.wrap_after_swipe() => {
+                self.end_swipe();
+                let target = self.strip.column_left(self.strip.focused, self.viewport.w);
+                log!("wrap   to column {}", self.strip.focused + 1);
+                self.scroll_to(target, true);
+                self.focus_current();
             }
             Swipe::End(velocity) if self.swiping => {
                 self.end_swipe();
@@ -765,6 +793,17 @@ impl App {
             self.wheel_acc -= step * 120;
             self.command(if step < 0 { Cmd::FocusRight } else { Cmd::FocusLeft });
         }
+    }
+
+    /// Swiped well past the last (or first) column: move focus around to the other end.
+    fn wrap_after_swipe(&mut self) -> bool {
+        let threshold = self.viewport.w as f32 * WRAP_OVERSCROLL;
+        let n = self.strip.columns.len();
+        if !self.settings.wrap_around || n < 2 || self.overscroll.abs() < threshold {
+            return false;
+        }
+        self.strip.focused = if self.overscroll > 0.0 { 0 } else { n - 1 };
+        true
     }
 
     pub fn tick_swipe(&mut self) {

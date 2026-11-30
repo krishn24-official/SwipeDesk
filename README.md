@@ -66,6 +66,8 @@ Also in the tray icon menu under **Layouts**.
 
 **3-finger swipe up** opens the overview, **down** closes it. **Alt + mouse wheel** moves one window left/right.
 
+The strip **wraps around**: after the last window comes the first. With keys and the wheel it's one step; when swiping, push a little past the end and lift. Turn off with `wrap_around=false` in Edit settings.
+
 Clicking a window, Alt+Tab, or the taskbar also scrolls the strip to that window.
 Resizing a window with the mouse keeps the new width for its column.
 
@@ -106,6 +108,7 @@ taskbar) are left alone, and the position indicator never pops up over them.
   (unless Reel itself runs as administrator).
 - Swipe needs a Windows Precision Touchpad (most laptops since 2016).
 - No tab bar for stacks yet, no settings file yet.
+
 
 
 
