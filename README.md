@@ -4,12 +4,28 @@ A scrolling window manager for Windows. All your app windows sit side by side on
 horizontal strip that can run past the edge of the screen. Move along the strip with
 shortcuts; the strip scrolls so the focused window is always fully visible.
 
-## Run
+Free and open source (MIT). Windows 10/11.
 
-    cargo run            # debug build, console shows logs and shortcuts
-    cargo build --release   # target\release\reel.exe, runs with a tray icon only
+## Download
 
-Quitting (tray menu, Ctrl+Alt+Q, or Ctrl+C in the console) puts every window back where it was.
+1. Get **Reel-…-windows-x64.zip** from the
+   [latest release](https://github.com/krishn24-official/Window-Slider/releases/latest) and unzip it.
+2. Double-click **reel.exe**. The Reel icon appears in the tray (under the **^** by the clock).
+3. Optional: right-click the tray icon → **Start with Windows**.
+
+Windows may say **"Windows protected your PC"** because Reel isn't code-signed yet: click
+**More info → Run anyway**. Quitting (tray menu or Ctrl+Alt+Q) puts every window back where it was.
+Reel never connects to the internet; see [PRIVACY.md](PRIVACY.md).
+
+## Build from source
+
+    cargo run               # debug build, console shows logs and shortcuts
+    cargo build --release   # target\release\reel.exe, standalone, tray icon only
+    cargo test
+    node tools/test_extension.js chrome-extension/background.js
+
+Releases: push a tag like `v0.1.0`; `.github/workflows/release.yml` builds, tests and publishes
+the zips. `store/` holds the Chrome Web Store listing text and icon.
 
 ## Shortcuts
 
