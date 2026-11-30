@@ -1,0 +1,58 @@
+﻿# Reel
+
+A scrolling window manager for Windows. All your app windows sit side by side on one
+horizontal strip that can run past the edge of the screen. Move along the strip with
+shortcuts; the strip scrolls so the focused window is always fully visible.
+
+## Run
+
+    cargo run            # debug build, console shows logs and shortcuts
+    cargo build --release   # target\release\reel.exe, runs with a tray icon only
+
+Quitting (tray menu, Ctrl+Alt+Q, or Ctrl+C in the console) puts every window back where it was.
+
+## Shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl+Alt+Left / Right | Focus column on the left / right |
+| Ctrl+Alt+Up / Down | Focus window above / below in a stack |
+| Ctrl+Alt+Shift+Left / Right | Move column left / right |
+| Ctrl+Alt+R | Cycle width: 1/3, 1/2, 2/3, full |
+| Ctrl+Alt+K | Stack window into the column on its left |
+| Ctrl+Alt+U | Unstack window into its own column |
+| Ctrl+Alt+1 ... 8 | Layouts (below) |
+| Ctrl+Alt+P | Pause / resume (pausing restores windows) |
+| Ctrl+Alt+Q | Quit (restores windows) |
+
+**3-finger swipe left/right** on a Precision Touchpad slides the strip with your fingers. Lift to settle on the nearest column; a quick flick goes further. First set Windows' own swipe to off: Settings > Bluetooth & devices > Touchpad > Three-finger gestures > Swipes: **Nothing**.
+
+## Layouts
+
+Arrange the focused window and the ones after it to fill the screen. The rest stay on the strip.
+Also in the tray icon menu under **Layouts**.
+
+| Keys | Layout |
+|---|---|
+| Ctrl+Alt+1 | Full screen |
+| Ctrl+Alt+2 | 2 side by side |
+| Ctrl+Alt+3 | 3 side by side |
+| Ctrl+Alt+4 | Grid of 4 (2 x 2) |
+| Ctrl+Alt+5 | Grid of 5 (2 + 1 + 2) |
+| Ctrl+Alt+6 | Grid of 6 (3 x 2) |
+| Ctrl+Alt+7 | 2 stacked + 1 |
+| Ctrl+Alt+8 | 1 + 2 stacked |
+
+Clicking a window, Alt+Tab, or the taskbar also scrolls the strip to that window.
+Resizing a window with the mouse keeps the new width for its column.
+
+## Current limits (v0.1)
+
+- Primary monitor only; windows on other monitors are left alone.
+- Skips dialogs, non-resizable windows, always-on-top windows, and apps running as administrator
+  (unless Reel itself runs as administrator).
+- Swipe needs a Windows Precision Touchpad (most laptops since 2016).
+- No tab bar for stacks yet, no settings file yet.
+
+
+
