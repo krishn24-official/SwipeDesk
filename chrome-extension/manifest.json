@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Reel Tabs",
+  "version": "1.1.1",
+  "description": "Pop Chrome tabs out into their own windows so Reel can lay them out side by side, then gather them back.",
+  "permissions": ["storage"],
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png" },
+    "default_title": "Pop this tab out into its own window (Alt+Shift+D)"
+  },
+  "commands": {
+    "pop-out": {
+      "suggested_key": { "default": "Alt+Shift+D" },
+      "description": "Pop the current tab (or all selected tabs) out into their own windows"
+    },
+    "gather": {
+      "suggested_key": { "default": "Alt+Shift+G" },
+      "description": "Gather popped-out tabs back into this window"
+    },
+    "pop-out-all": {
+      "description": "Pop every tab in this window out into its own window"
+    }
+  }
+}
