@@ -1,60 +1,88 @@
 // Reel Tabs: moves tabs into their own windows (Reel lays each window out on its strip)
-// and gathers them back. Needs no access to page content or URLs.
+// and sends them back. Needs no access to page content or URLs.
 
-// Window ids created by "pop out", so "gather" only touches those and never your
-// other Chrome windows. Session storage survives the service worker sleeping.
-async function poppedWindows() {
-  const { popped = [] } = await chrome.storage.session.get("popped");
-  return new Set(popped);
+// { poppedWindowId: windowItCameFrom } for windows created by "pop out", so "gather"
+// only touches those and knows where each belongs. Session storage survives the
+// service worker sleeping (it is cleared when Chrome or the extension restarts).
+async function poppedMap() {
+  const { popped = {} } = await chrome.storage.session.get("popped");
+  // Version 1.0.0 stored a plain list of ids with no origin.
+  if (Array.isArray(popped)) return Object.fromEntries(popped.map((id) => [id, null]));
+  return popped;
 }
 
-async function savePopped(set) {
-  await chrome.storage.session.set({ popped: [...set] });
+async function saveMap(map) {
+  await chrome.storage.session.set({ popped: map });
 }
 
-async function popOut(tabs, sourceTabCount) {
+async function popOut(tabs, source) {
   // Keep at least one tab behind so the original window stays open.
-  const movable = tabs.length >= sourceTabCount ? tabs.slice(1) : tabs;
-  const popped = await poppedWindows();
+  const movable = tabs.length >= source.tabs.length ? tabs.slice(1) : tabs;
+  const map = await poppedMap();
   for (const tab of movable) {
     // Each new window is focused, so Reel inserts it right after the previous one,
     // keeping the tabs in their original order on the strip.
     const win = await chrome.windows.create({ tabId: tab.id, focused: true, state: "normal" });
-    popped.add(win.id);
+    map[win.id] = source.id;
   }
-  await savePopped(popped);
+  await saveMap(map);
+}
+
+async function focusedNormalWindow() {
+  const win = await chrome.windows.getLastFocused({ populate: true });
+  return win && win.type === "normal" ? win : null;
 }
 
 async function popOutSelected() {
-  const win = await chrome.windows.getLastFocused({ populate: true });
-  if (!win || win.type !== "normal") return;
+  const win = await focusedNormalWindow();
+  if (!win) return;
   const selected = win.tabs.filter((t) => t.highlighted);
-  const tabs = selected.length > 1 ? selected : win.tabs.filter((t) => t.active);
-  await popOut(tabs, win.tabs.length);
+  await popOut(selected.length > 1 ? selected : win.tabs.filter((t) => t.active), win);
 }
 
 async function popOutAll() {
-  const win = await chrome.windows.getLastFocused({ populate: true });
-  if (!win || win.type !== "normal") return;
-  await popOut(win.tabs, win.tabs.length);
+  const win = await focusedNormalWindow();
+  if (win) await popOut(win.tabs, win);
 }
 
+// Send every popped-out tab back to the window it came from. Works from any window,
+// including a popped-out one.
 async function gather() {
-  const target = await chrome.windows.getLastFocused();
-  if (!target || target.type !== "normal") return;
-  const popped = await poppedWindows();
+  const current = await focusedNormalWindow();
+  if (!current) return;
+  const map = await poppedMap();
   const windows = await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] });
+  const byId = new Map(windows.map((w) => [w.id, w]));
+
+  // Follow origins back to a window that still exists and wasn't popped out itself.
+  const home = (id) => {
+    const seen = new Set();
+    while (id in map && !seen.has(id)) {
+      seen.add(id);
+      id = map[id];
+    }
+    return byId.has(id) ? id : null;
+  };
+  // If the origin is gone: the current window if it's a "home" window, else any non-popped one.
+  const fallback =
+    (!(current.id in map) && current.id) ||
+    (windows.find((w) => !(w.id in map) && w.incognito === current.incognito) || {}).id ||
+    null;
+
+  let focusTarget = home(current.id) ?? current.id;
   for (const win of windows) {
-    if (win.id === target.id || !popped.has(win.id) || win.incognito !== target.incognito) continue;
+    if (!(win.id in map)) continue;
+    const dest = home(win.id) ?? fallback;
+    if (dest == null || dest === win.id || byId.get(dest).incognito !== win.incognito) continue;
     // Moving the last tab out closes the window; Reel closes the gap on its strip.
-    await chrome.tabs.move(win.tabs.map((t) => t.id), { windowId: target.id, index: -1 });
-    popped.delete(win.id);
+    await chrome.tabs.move(win.tabs.map((t) => t.id), { windowId: dest, index: -1 });
+    if (win.id === current.id) focusTarget = dest;
+    delete map[win.id];
   }
   // Forget windows that were closed some other way.
-  const alive = new Set(windows.map((w) => w.id));
-  for (const id of popped) if (!alive.has(id)) popped.delete(id);
-  await savePopped(popped);
-  await chrome.windows.update(target.id, { focused: true });
+  for (const id of Object.keys(map)) if (!byId.has(Number(id))) delete map[id];
+  await saveMap(map);
+  if (byId.has(focusTarget)) await chrome.windows.update(focusTarget, { focused: true });
 }
 
 chrome.commands.onCommand.addListener((command) => {
@@ -67,6 +95,9 @@ chrome.commands.onCommand.addListener((command) => {
 chrome.action.onClicked.addListener(() => popOutSelected());
 
 chrome.windows.onRemoved.addListener(async (id) => {
-  const popped = await poppedWindows();
-  if (popped.delete(id)) await savePopped(popped);
+  const map = await poppedMap();
+  if (id in map) {
+    delete map[id];
+    await saveMap(map);
+  }
 });
