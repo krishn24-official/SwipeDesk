@@ -4,6 +4,7 @@
 mod app;
 mod gesture;
 mod overlay;
+mod overview;
 mod settings;
 mod strip;
 mod win;
@@ -20,8 +21,9 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, RegisterHotKey, VK_DOWN, VK_LEFT,
-    VK_RIGHT, VK_SPACE, VK_UP,
+    GetAsyncKeyState, HOT_KEY_MODIFIERS, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL,
+    MOD_SHIFT, RegisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_LEFT, VK_LWIN, VK_MENU,
+    VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_UP, keybd_event,
 };
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
@@ -33,11 +35,13 @@ use app::{App, Cmd, TIMER_ANIM, TIMER_PENDING, TIMER_SWIPE};
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_WINEVENT: u32 = WM_APP + 2;
+const WM_WHEEL: u32 = WM_APP + 4;
 const MENU_TOGGLE: usize = 1;
 const MENU_QUIT: usize = 2;
 const MENU_FULL_SCREEN: usize = 3;
 const MENU_INDICATOR: usize = 4;
 const MENU_AUTOSTART: usize = 5;
+const MENU_SETTINGS: usize = 6;
 const MENU_LAYOUT_BASE: usize = 100;
 
 thread_local! {
@@ -49,6 +53,7 @@ static OWN: AtomicIsize = AtomicIsize::new(0);
 #[derive(Clone, Copy)]
 enum Action {
     Cmd(Cmd),
+    Overview,
     TogglePause,
     Quit,
 }
@@ -67,6 +72,7 @@ const HOTKEYS: &[(HOT_KEY_MODIFIERS, u16, Action, &str)] = &[
     (CA, b'R' as u16, Action::Cmd(Cmd::CycleWidth), "Ctrl+Alt+R       cycle width 1/3 > 1/2 > 2/3 > full"),
     (CA, b'K' as u16, Action::Cmd(Cmd::Stack), "Ctrl+Alt+K       stack window into the column on the left"),
     (CA, b'U' as u16, Action::Cmd(Cmd::Unstack), "Ctrl+Alt+U       unstack window into its own column"),
+    (CA, b'O' as u16, Action::Overview, "Ctrl+Alt+O       overview of all windows (also: 3-finger swipe up)"),
     (CA, VK_SPACE.0, Action::Cmd(Cmd::ToggleFloat), "Ctrl+Alt+Space   float the active window (off the strip) / put it back"),
     (CA, b'F' as u16, Action::Cmd(Cmd::ToggleFullScreenMode), "Ctrl+Alt+F       full-screen mode on/off (every window full screen)"),
     (CA, b'1' as u16, Action::Cmd(Cmd::Layout(0)), "Ctrl+Alt+1       layout: full screen"),
@@ -104,6 +110,24 @@ unsafe extern "system" fn win_event(
         unsafe {
             let _ = PostMessageW(Some(own()), WM_WINEVENT, WPARAM(event as usize), LPARAM(hwnd.0 as isize));
         }
+    }
+}
+
+/// Low-level mouse hook: Alt + wheel is taken over for the strip; everything else passes through.
+/// Must return fast, so it only posts a message.
+unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        if code >= 0 && wp.0 as u32 == WM_MOUSEWHEEL && !overview::is_open() {
+            let held = |vk: VIRTUAL_KEY| GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000 != 0;
+            let only_alt = held(VK_MENU) && !held(VK_CONTROL) && !held(VK_SHIFT) && !held(VK_LWIN) && !held(VK_RWIN);
+            if only_alt {
+                let info = &*(lp.0 as *const MSLLHOOKSTRUCT);
+                let delta = (info.mouseData >> 16) as i16;
+                let _ = PostMessageW(Some(own()), WM_WHEEL, WPARAM(delta as u16 as usize), LPARAM(0));
+                return LRESULT(1); // swallow: the app under the mouse doesn't scroll
+            }
+        }
+        CallNextHookEx(None, code, wp, lp)
     }
 }
 
@@ -171,6 +195,7 @@ fn show_tray_menu(hwnd: HWND) {
                 w!("Start with Windows"),
             );
         }
+        let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Edit settings..."));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_TOGGLE, toggle);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -194,6 +219,13 @@ fn show_tray_menu(hwnd: HWND) {
             MENU_INDICATOR => {
                 with_app(|a| a.command(Cmd::ToggleIndicator));
             }
+            MENU_SETTINGS => {
+                // Write the current values (with comments) so the file is complete, then open it.
+                settings.save();
+                if let Some(path) = settings::path() {
+                    let _ = std::process::Command::new("notepad.exe").arg(path).spawn();
+                }
+            }
             MENU_AUTOSTART => {
                 let on = !settings::autostart::is_enabled();
                 if !settings::autostart::set(on) {
@@ -215,6 +247,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 Some(Action::Cmd(c)) => {
                     with_app(|a| a.command(c));
                 }
+                Some(Action::Overview) => {
+                    with_app(App::toggle_overview);
+                }
                 Some(Action::TogglePause) => {
                     with_app(App::toggle);
                 }
@@ -232,6 +267,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     let _ = PostMessageW(Some(hwnd), msg, wp, lp);
                 }
             }
+            LRESULT(0)
+        }
+        overview::WM_OVERVIEW_PICK => {
+            with_app(|a| a.pick(lp.0));
+            LRESULT(0)
+        }
+        WM_WHEEL => {
+            // Tap an unused key while Alt is held, so releasing Alt doesn't open the
+            // app's menu bar (Alt pressed + released alone = menu).
+            unsafe {
+                keybd_event(0xE8, 0, KEYBD_EVENT_FLAGS(0), 0);
+                keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+            }
+            with_app(|a| a.wheel(wp.0 as i16 as i32));
             LRESULT(0)
         }
         WM_INPUT => {
@@ -321,6 +370,7 @@ fn main() -> windows::core::Result<()> {
     };
     OWN.store(win::id(hwnd), Ordering::Relaxed);
     overlay::create();
+    overview::create(hwnd);
 
     let hooks: Vec<HWINEVENTHOOK> = [
         (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
@@ -355,6 +405,13 @@ fn main() -> windows::core::Result<()> {
     APP.with(|cell| *cell.borrow_mut() = Some(App::new(win::id(hwnd))));
     with_app(App::start);
 
+    let mouse_hook = if with_app(|a| a.settings.alt_wheel).unwrap_or(false) {
+        println!("  Alt + wheel      move along the strip");
+        unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), GetModuleHandleW(None).ok().map(Into::into), 0).ok() }
+    } else {
+        None
+    };
+
     unsafe {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -363,6 +420,9 @@ fn main() -> windows::core::Result<()> {
         }
         for h in hooks {
             let _ = UnhookWinEvent(h);
+        }
+        if let Some(h) = mouse_hook {
+            let _ = UnhookWindowsHookEx(h);
         }
     }
     Ok(())

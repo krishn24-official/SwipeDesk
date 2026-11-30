@@ -29,6 +29,8 @@ const USAGE_CONTACT_COUNT: u16 = 0x54;
 
 /// Fingers must travel this far (fraction of pad width) before we decide it's a swipe.
 const START_THRESHOLD: f32 = 0.025;
+/// Vertical swipes need a more deliberate move (fraction of pad height).
+const VERTICAL_THRESHOLD: f32 = 0.08;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Swipe {
@@ -37,6 +39,9 @@ pub enum Swipe {
     Move(f32),
     /// Fingers lifted. Velocity in touchpad widths per second.
     End(f32),
+    /// Three fingers moved up (open overview) or down (close it). Sent once per gesture.
+    Up,
+    Down,
 }
 
 pub fn register(hwnd: HWND) -> bool {
@@ -205,8 +210,10 @@ impl Tracker {
                 self.last_t = Some(now);
                 return Some(Swipe::Begin);
             }
-            if dy.abs() > START_THRESHOLD {
-                self.decided = true; // vertical: not ours
+            if dy.abs() > VERTICAL_THRESHOLD && dy.abs() > dx.abs() {
+                self.decided = true;
+                self.horizontal = false;
+                return Some(if dy < 0.0 { Swipe::Up } else { Swipe::Down });
             }
             return None;
         }
@@ -357,13 +364,17 @@ mod tests {
     }
 
     #[test]
-    fn vertical_swipe_is_ignored() {
+    fn vertical_swipe_fires_once() {
         let mut t = Tracker::default();
         let now = Instant::now();
         t.frame(&three(0.5, 0.5), now);
-        assert_eq!(t.frame(&three(0.5, 0.4), now), None);
-        assert_eq!(t.frame(&three(0.6, 0.4), now), None);
+        assert_eq!(t.frame(&three(0.5, 0.46), now), None); // small wobble: undecided
+        assert_eq!(t.frame(&three(0.5, 0.38), now), Some(Swipe::Up));
+        assert_eq!(t.frame(&three(0.5, 0.2), now), None); // only once
+        assert_eq!(t.frame(&three(0.7, 0.2), now), None); // no sideways scroll after
         assert_eq!(t.frame(&[], now), None);
+        t.frame(&three(0.5, 0.3), now);
+        assert_eq!(t.frame(&three(0.5, 0.45), now), Some(Swipe::Down));
     }
 
     #[test]

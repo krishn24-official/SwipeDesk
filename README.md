@@ -22,6 +22,7 @@ Quitting (tray menu, Ctrl+Alt+Q, or Ctrl+C in the console) puts every window bac
 | Ctrl+Alt+K | Stack window into the column on its left |
 | Ctrl+Alt+U | Unstack window into its own column |
 | Ctrl+Alt+1 ... 8 | Layouts (below) |
+| Ctrl+Alt+O | Overview: every window as a live thumbnail (click, or arrows + Enter; Esc closes) |
 | Ctrl+Alt+Space | Float the active window (off the strip, centred) / put it back |
 | Ctrl+Alt+F | Full-screen mode on/off |
 | Ctrl+Alt+P | Pause / resume (pausing restores windows) |
@@ -45,12 +46,14 @@ Also in the tray icon menu under **Layouts**.
 | Ctrl+Alt+7 | 2 stacked + 1 |
 | Ctrl+Alt+8 | 1 + 2 stacked |
 
+**3-finger swipe up** opens the overview, **down** closes it. **Alt + mouse wheel** moves one window left/right.
+
 Clicking a window, Alt+Tab, or the taskbar also scrolls the strip to that window.
 Resizing a window with the mouse keeps the new width for its column.
 
 ## Tray menu
 
-Right-click the tray icon for: Full-screen mode, Layouts, **Show position indicator** (the mini-map that appears at the bottom while the strip moves: blue = focused, hollow = minimized, white frame = what's on screen), **Start with Windows** (release build only), Pause, Quit.
+Right-click the tray icon for: Full-screen mode, Layouts, **Show position indicator** (the mini-map that appears at the bottom while the strip moves: blue = focused, hollow = minimized, white frame = what's on screen), **Start with Windows** (release build only), **Edit settings...** (swipe speed and direction, gap between windows, Alt + wheel; save, then Pause + Resume), Pause, Quit.
 
 Settings are saved in `%APPDATA%\Reel\settings.txt`.
 
@@ -61,6 +64,7 @@ Settings are saved in `%APPDATA%\Reel\settings.txt`.
   (unless Reel itself runs as administrator).
 - Swipe needs a Windows Precision Touchpad (most laptops since 2016).
 - No tab bar for stacks yet, no settings file yet.
+
 
 
 

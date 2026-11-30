@@ -12,6 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::gesture::Swipe;
 use crate::overlay;
+use crate::overview;
 use crate::settings::Settings;
 use crate::strip::{Id, PRESETS, Rect, Strip, snap_width};
 use crate::win;
@@ -22,15 +23,12 @@ pub const TIMER_SWIPE: usize = 3;
 /// One display frame at 60 Hz.
 const FRAME_MS: u32 = 16;
 
-const GAP: i32 = 8;
 const NEW_WINDOW_WIDTH: f32 = 0.5;
 const ANIM_DURATION: Duration = Duration::from_millis(180);
 /// New windows often reposition themselves right after appearing; wait before adopting.
 const SETTLE: Duration = Duration::from_millis(120);
 /// Parked (fully off-viewport) columns go this far beyond every monitor.
 const PARK_MARGIN: i32 = 200;
-/// A swipe across the whole touchpad scrolls this many screen widths.
-const SWIPE_SPEED: f32 = 1.5;
 /// How much of the release velocity carries on as momentum.
 const FLICK_SECONDS: f32 = 0.15;
 
@@ -77,6 +75,7 @@ pub struct App {
     /// Windows the user took off the strip; never re-adopted while they exist.
     floating: HashSet<Id>,
     last_snapshot: Option<overlay::Snapshot>,
+    wheel_acc: i32,
 }
 
 macro_rules! log {
@@ -88,7 +87,7 @@ impl App {
         Self {
             own,
             enabled: false,
-            strip: Strip::new(GAP),
+            strip: Strip::new(0),
             monitor: 0,
             viewport: Rect::default(),
             placed: HashMap::new(),
@@ -100,6 +99,7 @@ impl App {
             settings: Settings::load(),
             floating: HashSet::new(),
             last_snapshot: None,
+            wheel_acc: 0,
         }
     }
 
@@ -114,9 +114,11 @@ impl App {
     /// Adopt every existing window on the primary monitor, ordered by where it sits now.
     pub fn start(&mut self) {
         self.enabled = true;
+        // Re-read settings so Pause + Resume picks up edits to the settings file.
+        self.settings = Settings::load();
         self.monitor = win::primary_monitor();
         self.viewport = win::work_area(self.monitor);
-        self.strip = Strip::new(GAP);
+        self.strip = Strip::new(self.settings.gap);
 
         let candidates: Vec<Id> = win::top_level_windows()
             .into_iter()
@@ -163,9 +165,10 @@ impl App {
         }
         self.pending.clear();
         self.placed.clear();
-        self.strip = Strip::new(GAP);
+        self.strip = Strip::new(self.settings.gap);
         self.last_snapshot = None;
         overlay::hide();
+        overview::close();
         win::restore_all_originals();
     }
 
@@ -430,10 +433,19 @@ impl App {
         if !self.enabled || self.strip.columns.is_empty() {
             return;
         }
+        if overview::is_open() {
+            if ev == Swipe::Down {
+                overview::close();
+            }
+            return; // the overview covers the strip; sideways swipes do nothing
+        }
         let vw = self.viewport.w as f32;
-        // Natural direction: the strip moves with your fingers.
-        let to_scroll = |d: f32| -d * vw * SWIPE_SPEED;
+        // Natural direction: the strip moves with your fingers (unless reversed in settings).
+        let sign = if self.settings.reverse_swipe { 1.0 } else { -1.0 };
+        let speed = self.settings.swipe_speed;
+        let to_scroll = |d: f32| sign * d * vw * speed;
         match ev {
+            Swipe::Up => self.open_overview(),
             Swipe::Begin => {
                 if self.sync_minimized() {
                     self.relayout(false);
@@ -460,6 +472,60 @@ impl App {
                 self.focus_current();
             }
             _ => {}
+        }
+    }
+
+    // ---- overview ----
+
+    pub fn toggle_overview(&mut self) {
+        if overview::is_open() {
+            overview::close();
+        } else {
+            self.open_overview();
+        }
+    }
+
+    fn open_overview(&mut self) {
+        if !self.enabled {
+            return;
+        }
+        self.sync_minimized();
+        let focused = self.strip.focused_window();
+        let items: Vec<overview::Item> = self
+            .strip
+            .columns
+            .iter()
+            .flat_map(|c| c.windows.iter().copied())
+            .map(|id| overview::Item { id, title: win::title(id), minimized: self.strip.is_minimized(id) })
+            .collect();
+        let selected = items.iter().position(|i| Some(i.id) == focused).unwrap_or(0);
+        log!("overview with {} windows", items.len());
+        overlay::hide();
+        overview::open(items, selected, self.viewport);
+    }
+
+    /// The user picked a window in the overview.
+    pub fn pick(&mut self, id: Id) {
+        log!("pick   {:>10x} {}", id, win::title(id));
+        if self.strip.focus_window(id) || self.strip.is_minimized(id) {
+            self.relayout(true);
+        }
+        self.focus_current();
+    }
+
+    // ---- mouse wheel ----
+
+    /// Alt + wheel: one column per notch (wheel down = right). Touchpad two-finger
+    /// scrolling sends small deltas, so they add up first.
+    pub fn wheel(&mut self, delta: i32) {
+        if !self.enabled || overview::is_open() {
+            return;
+        }
+        self.wheel_acc += delta;
+        while self.wheel_acc.abs() >= 120 {
+            let step = self.wheel_acc.signum();
+            self.wheel_acc -= step * 120;
+            self.command(if step < 0 { Cmd::FocusRight } else { Cmd::FocusLeft });
         }
     }
 
