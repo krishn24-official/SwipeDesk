@@ -9,9 +9,11 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
-    MONITORINFO, MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MONITORINFOEXW,
+    MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
 };
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
@@ -199,9 +201,80 @@ pub fn monitor_of(id: Id) -> isize {
 pub fn work_area(monitor: isize) -> Rect {
     let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     unsafe {
-        let _ = GetMonitorInfoW(windows::Win32::Graphics::Gdi::HMONITOR(monitor as *mut c_void), &mut mi);
+        let _ = GetMonitorInfoW(HMONITOR(monitor as *mut c_void), &mut mi);
     }
     to_rect(mi.rcWork)
+}
+
+#[derive(Debug, Clone)]
+pub struct Monitor {
+    pub handle: isize,
+    /// Stable name like \\.\DISPLAY2; handles can change when displays are reconfigured.
+    pub device: String,
+    pub work: Rect,
+    pub full: Rect,
+    pub primary: bool,
+}
+
+pub fn monitors() -> Vec<Monitor> {
+    unsafe extern "system" fn cb(m: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> BOOL {
+        let out = unsafe { &mut *(lp.0 as *mut Vec<Monitor>) };
+        let mut mi = MONITORINFOEXW::default();
+        mi.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if unsafe { GetMonitorInfoW(m, &mut mi as *mut _ as *mut MONITORINFO) }.as_bool() {
+            let len = mi.szDevice.iter().position(|&c| c == 0).unwrap_or(mi.szDevice.len());
+            out.push(Monitor {
+                handle: m.0 as isize,
+                device: String::from_utf16_lossy(&mi.szDevice[..len]),
+                work: to_rect(mi.monitorInfo.rcWork),
+                full: to_rect(mi.monitorInfo.rcMonitor),
+                primary: mi.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+            });
+        }
+        true.into()
+    }
+    let mut out: Vec<Monitor> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut out as *mut _ as isize));
+    }
+    out
+}
+
+/// Covers its whole monitor (taskbar included): a movie, game or slideshow in full screen.
+/// Reel leaves these alone. A strip window never covers the taskbar, so it can't match.
+pub fn is_fullscreen(id: Id) -> bool {
+    let h = hwnd(id);
+    let mut wr = RECT::default();
+    unsafe {
+        if GetWindowRect(h, &mut wr).is_err() || IsIconic(h).as_bool() {
+            return false;
+        }
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let m = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(m, &mut mi).as_bool()
+            && wr.left <= mi.rcMonitor.left
+            && wr.top <= mi.rcMonitor.top
+            && wr.right >= mi.rcMonitor.right
+            && wr.bottom >= mi.rcMonitor.bottom
+            && GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0
+    }
+}
+
+/// Display scaling of a monitor (1.0 = 100%, 1.5 = 150%).
+pub fn scale_of(monitor: isize) -> f32 {
+    let (mut x, mut y) = (96u32, 96u32);
+    unsafe {
+        let _ = GetDpiForMonitor(HMONITOR(monitor as *mut c_void), MDT_EFFECTIVE_DPI, &mut x, &mut y);
+    }
+    x.max(96) as f32 / 96.0
+}
+
+pub fn cursor_monitor() -> isize {
+    let mut p = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut p);
+        MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST).0 as isize
+    }
 }
 
 pub fn virtual_screen() -> Rect {

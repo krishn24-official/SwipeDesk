@@ -48,11 +48,22 @@ pub struct Column {
     pub focused: usize,
     /// Fraction of the viewport width.
     pub width: f32,
+    /// Show one window at a time at full height, with a tab bar on top.
+    pub tabbed: bool,
 }
 
 impl Column {
     fn new(id: Id, width: f32) -> Self {
-        Self { windows: vec![id], focused: 0, width }
+        Self::with(vec![id], width)
+    }
+
+    fn with(windows: Vec<Id>, width: f32) -> Self {
+        Self { windows, focused: 0, width, tabbed: false }
+    }
+
+    /// Tabs only make sense with more than one window.
+    pub fn shows_tabs(&self) -> bool {
+        self.tabbed && self.windows.len() > 1
     }
 
     fn focused_window(&self) -> Id {
@@ -75,8 +86,19 @@ pub struct Strip {
     /// Horizontal scroll offset in pixels (strip coordinates).
     pub scroll: f32,
     pub gap: i32,
-    /// Minimized windows keep their place on the strip but take no space.
+    /// Minimized windows keep their spot on the strip (an empty gap).
     pub minimized: HashSet<Id>,
+    /// Height of the tab bar above a tabbed column, in pixels.
+    pub tab_bar_h: i32,
+}
+
+/// Where to draw a tabbed column's tab bar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TabBar {
+    pub rect: Rect,
+    pub windows: Vec<Id>,
+    pub active: Id,
+    pub visible: bool,
 }
 
 pub fn snap_width(frac: f32) -> f32 {
@@ -310,10 +332,10 @@ impl Strip {
         let mut windows = taken.into_iter();
         let mut new_cols: Vec<Column> = shape
             .iter()
-            .map(|&k| Column { windows: windows.by_ref().take(k).collect(), focused: 0, width })
+            .map(|&k| Column::with(windows.by_ref().take(k).collect(), width))
             .collect();
         if !extra.is_empty() {
-            new_cols.push(Column { windows: extra, focused: 0, width: leftover_width });
+            new_cols.push(Column::with(extra, leftover_width));
         }
         self.columns.splice(a..b, new_cols);
 
@@ -413,7 +435,23 @@ impl Strip {
         s.clamp(0.0, max)
     }
 
+    /// The window a tabbed column is showing: its focused one, or the first not minimized.
+    fn active_tab(&self, col: &Column) -> Id {
+        let f = col.focused_window();
+        if !self.is_minimized(f) {
+            return f;
+        }
+        col.windows.iter().copied().find(|&id| !self.is_minimized(id)).unwrap_or(f)
+    }
+
+    pub fn toggle_tabs(&mut self) -> bool {
+        let Some(col) = self.columns.get_mut(self.focused) else { return false };
+        col.tabbed = !col.tabbed;
+        true
+    }
+
     /// Screen rectangles for every window at the current scroll offset.
+    /// Hidden tabs come back with `visible: false` so they get parked off screen.
     pub fn layout(&self, viewport: Rect) -> Vec<Placement> {
         let scroll = self.scroll.round() as i32;
         let mut out = Vec::new();
@@ -425,6 +463,16 @@ impl Strip {
             }
             let sx = viewport.x + x - scroll;
             let visible = sx < viewport.right() && sx + w > viewport.x;
+            if col.shows_tabs() {
+                let active = self.active_tab(col);
+                let y = viewport.y + self.gap + self.tab_bar_h;
+                let h = (viewport.h - 2 * self.gap - self.tab_bar_h).max(50);
+                for &id in &shown {
+                    let on = id == active;
+                    out.push(Placement { id, rect: Rect { x: sx, y, w, h }, visible: visible && on });
+                }
+                continue;
+            }
             let n = shown.len() as i32;
             let h = ((viewport.h - self.gap * (n + 1)) / n).max(50);
             for (i, &id) in shown.iter().enumerate() {
@@ -433,6 +481,26 @@ impl Strip {
             }
         }
         out
+    }
+
+    /// Tab bars for tabbed columns, at the current scroll offset.
+    pub fn tab_bars(&self, viewport: Rect) -> Vec<TabBar> {
+        let scroll = self.scroll.round() as i32;
+        self.columns
+            .iter()
+            .zip(self.spans(viewport.w))
+            .filter(|(col, _)| col.shows_tabs())
+            .map(|(col, (x, w))| {
+                let sx = viewport.x + x - scroll;
+                TabBar {
+                    rect: Rect { x: sx, y: viewport.y + self.gap, w, h: self.tab_bar_h },
+                    windows: col.windows.clone(),
+                    active: self.active_tab(col),
+                    // Only when fully on screen, so a bar never spills onto another monitor.
+                    visible: sx >= viewport.x && sx + w <= viewport.right(),
+                }
+            })
+            .collect()
     }
 }
 
@@ -672,6 +740,47 @@ mod tests {
         assert_eq!(shape_of(&s), vec![vec![1], vec![2], vec![3], vec![4], vec![5]]);
         assert!(s.is_uniform(1.0));
         assert_eq!(s.focused_window(), Some(3));
+    }
+
+    #[test]
+    fn tabbed_column_shows_one_window_under_a_tab_bar() {
+        let mut s = strip(&[1, 2, 3]);
+        s.tab_bar_h = 30;
+        s.focused = 1;
+        s.stack_left(); // [1, 2], [3]; focus on 2
+        s.focused = 0;
+        assert!(s.toggle_tabs());
+        let vp = Rect { x: 0, y: 0, w: VW, h: 800 };
+        let p = s.layout(vp);
+        let one = p.iter().find(|p| p.id == 1).unwrap();
+        let two = p.iter().find(|p| p.id == 2).unwrap();
+        assert!(two.visible && !one.visible); // only the focused tab is shown
+        assert_eq!(two.rect.y, 10 + 30);
+        assert_eq!(two.rect.h, 800 - 20 - 30); // full height minus the bar
+        let bars = s.tab_bars(vp);
+        assert_eq!(bars.len(), 1);
+        assert_eq!(bars[0].windows, vec![1, 2]);
+        assert_eq!(bars[0].active, 2);
+        assert_eq!(bars[0].rect.h, 30);
+        // Switching tabs = moving focus within the column.
+        assert!(s.focus_row(-1));
+        assert_eq!(s.tab_bars(vp)[0].active, 1);
+        assert!(s.layout(vp).iter().find(|p| p.id == 1).unwrap().visible);
+    }
+
+    #[test]
+    fn single_window_tabbed_column_has_no_bar_and_untabbing_restores_split() {
+        let mut s = strip(&[1, 2]);
+        s.tab_bar_h = 30;
+        s.toggle_tabs();
+        let vp = Rect { x: 0, y: 0, w: VW, h: 800 };
+        assert!(s.tab_bars(vp).is_empty());
+        s.focused = 1;
+        s.stack_left(); // the tabbed column gains a second window
+        assert_eq!(s.tab_bars(vp).len(), 1);
+        s.toggle_tabs();
+        assert!(s.tab_bars(vp).is_empty());
+        assert!(s.layout(vp).iter().all(|p| p.visible)); // back to a split stack
     }
 
     #[test]

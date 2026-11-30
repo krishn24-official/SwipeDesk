@@ -7,6 +7,7 @@ mod overlay;
 mod overview;
 mod settings;
 mod strip;
+mod tabbar;
 mod win;
 
 use std::cell::RefCell;
@@ -71,6 +72,8 @@ const HOTKEYS: &[(HOT_KEY_MODIFIERS, u16, Action, &str)] = &[
     (CAS, VK_RIGHT.0, Action::Cmd(Cmd::MoveRight), "Ctrl+Alt+Shift+Right  move column right"),
     (CA, b'R' as u16, Action::Cmd(Cmd::CycleWidth), "Ctrl+Alt+R       cycle width 1/3 > 1/2 > 2/3 > full"),
     (CA, b'K' as u16, Action::Cmd(Cmd::Stack), "Ctrl+Alt+K       stack window into the column on the left"),
+    (CA, b'T' as u16, Action::Cmd(Cmd::ToggleTabs), "Ctrl+Alt+T       turn a stack into tabs (one window at a time) / back"),
+    (CA, b'N' as u16, Action::Cmd(Cmd::SendToNextMonitor), "Ctrl+Alt+N       send window to the next monitor"),
     (CA, b'U' as u16, Action::Cmd(Cmd::Unstack), "Ctrl+Alt+U       unstack window into its own column"),
     (CA, b'O' as u16, Action::Overview, "Ctrl+Alt+O       overview of all windows (also: 3-finger swipe up)"),
     (CA, VK_SPACE.0, Action::Cmd(Cmd::ToggleFloat), "Ctrl+Alt+Space   float the active window (off the strip) / put it back"),
@@ -280,7 +283,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
-        overview::WM_OVERVIEW_PICK => {
+        overview::WM_OVERVIEW_PICK | tabbar::WM_TAB_PICK => {
             with_app(|a| a.pick(lp.0));
             LRESULT(0)
         }
@@ -383,6 +386,7 @@ fn main() -> windows::core::Result<()> {
     OWN.store(win::id(hwnd), Ordering::Relaxed);
     overlay::create();
     overview::create(hwnd);
+    tabbar::init(hwnd);
 
     let hooks: Vec<HWINEVENTHOOK> = [
         (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),

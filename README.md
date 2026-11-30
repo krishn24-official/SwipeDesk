@@ -20,6 +20,8 @@ Quitting (tray menu, Ctrl+Alt+Q, or Ctrl+C in the console) puts every window bac
 | Ctrl+Alt+Shift+Left / Right | Move column left / right |
 | Ctrl+Alt+R | Cycle width: 1/3, 1/2, 2/3, full |
 | Ctrl+Alt+K | Stack window into the column on its left |
+| Ctrl+Alt+T | Turn a stack into tabs (one window at a time, full height, tab bar on top) / back |
+| Ctrl+Alt+N | Send the window to the next monitor |
 | Ctrl+Alt+U | Unstack window into its own column |
 | Ctrl+Alt+1 ... 8 | Layouts (below) |
 | Ctrl+Alt+O | Overview: every window as a live thumbnail (click, or arrows + Enter; Esc closes) |
@@ -72,13 +74,23 @@ Install: open `chrome://extensions`, turn on **Developer mode**, click **Load un
 `chrome-extension` folder. Change keys at `chrome://extensions/shortcuts`. It needs no access to
 your pages or URLs.
 
+## Multiple monitors and full screen
+
+With displays **extended**, every monitor has its own strip. Swipes and Alt + wheel act on the
+monitor under the mouse pointer; shortcuts act on the monitor with the active window. Dragging a
+window to another monitor moves it to that monitor's strip. Unplugging a monitor moves its windows
+to the main screen. **Mirrored** displays count as one screen.
+
+Apps in full screen (movies, games, slideshows: anything covering the whole monitor including the
+taskbar) are left alone, and the position indicator never pops up over them.
+
 ## Current limits (v0.1)
 
-- Primary monitor only; windows on other monitors are left alone.
 - Skips dialogs, non-resizable windows, always-on-top windows, and apps running as administrator
   (unless Reel itself runs as administrator).
 - Swipe needs a Windows Precision Touchpad (most laptops since 2016).
 - No tab bar for stacks yet, no settings file yet.
+
 
 
 

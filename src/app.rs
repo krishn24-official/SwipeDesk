@@ -15,6 +15,7 @@ use crate::overlay;
 use crate::overview;
 use crate::settings::Settings;
 use crate::strip::{Id, PRESETS, Rect, Strip, snap_width};
+use crate::tabbar;
 use crate::win;
 
 pub const TIMER_ANIM: usize = 1;
@@ -51,6 +52,10 @@ pub enum Cmd {
     ToggleFloat,
     /// Show/hide the position indicator (mini-map).
     ToggleIndicator,
+    /// Turn the focused stack into tabs (one window at a time, full height) or back.
+    ToggleTabs,
+    /// Send the focused window to the next monitor's strip.
+    SendToNextMonitor,
 }
 
 struct Anim {
@@ -59,12 +64,27 @@ struct Anim {
     start: Instant,
 }
 
+/// A monitor and its strip. The active one lives in `App`'s own fields; the rest wait in
+/// `App::others` (each screen keeps its scroll, focus and windows while inactive).
+struct Screen {
+    monitor: isize,
+    device: String,
+    viewport: Rect,
+    strip: Strip,
+}
+
 pub struct App {
     own: isize,
     pub enabled: bool,
+    // ---- the active screen ----
     strip: Strip,
     monitor: isize,
+    device: String,
     viewport: Rect,
+    // ---- every other screen ----
+    others: Vec<Screen>,
+    /// Full rectangles of all monitors, to keep windows from spilling onto a neighbour.
+    monitor_rects: Vec<Rect>,
     placed: HashMap<Id, Rect>,
     anim: Option<Anim>,
     pending: Vec<(Id, Instant)>,
@@ -89,7 +109,10 @@ impl App {
             enabled: false,
             strip: Strip::new(0),
             monitor: 0,
+            device: String::new(),
             viewport: Rect::default(),
+            others: Vec::new(),
+            monitor_rects: Vec::new(),
             placed: HashMap::new(),
             anim: None,
             pending: Vec::new(),
@@ -111,48 +134,158 @@ impl App {
         !self.floating.contains(&id) && win::is_manageable(id) && win::monitor_of(id) == self.monitor
     }
 
-    /// Adopt every existing window on the primary monitor, ordered by where it sits now.
+    fn new_strip(&self, monitor: isize) -> Strip {
+        Strip { tab_bar_h: (30.0 * win::scale_of(monitor)) as i32, ..Strip::new(self.settings.gap) }
+    }
+
+    fn new_screen(&self, m: &win::Monitor) -> Screen {
+        Screen { monitor: m.handle, device: m.device.clone(), viewport: m.work, strip: self.new_strip(m.handle) }
+    }
+
+    /// Adopt every existing window, each onto the strip of the monitor it's on,
+    /// ordered by where it sits now.
     pub fn start(&mut self) {
         self.enabled = true;
         // Re-read settings so Pause + Resume picks up edits to the settings file.
         self.settings = Settings::load();
-        self.monitor = win::primary_monitor();
-        self.viewport = win::work_area(self.monitor);
-        self.strip = Strip::new(self.settings.gap);
+        let monitors = win::monitors();
+        self.monitor_rects = monitors.iter().map(|m| m.full).collect();
+        let mut screens: Vec<Screen> = monitors.iter().map(|m| self.new_screen(m)).collect();
+        if screens.is_empty() {
+            return;
+        }
 
         let candidates: Vec<Id> = win::top_level_windows()
             .into_iter()
-            .filter(|&id| {
-                !self.floating.contains(&id)
-                    && win::is_app_window(id)
-                    && win::monitor_of(id) == self.monitor
-            })
+            .filter(|&id| !self.floating.contains(&id) && win::is_app_window(id))
             .collect();
-        let (minimized, open): (Vec<Id>, Vec<Id>) =
-            candidates.into_iter().partition(|&id| win::is_minimized(id));
-        let mut found: Vec<(Id, i32, f32)> = open
-            .into_iter()
-            .filter_map(|id| {
-                let f = win::frame_rect(id)?;
-                Some((id, f.x, f.w as f32 / self.viewport.w as f32))
-            })
-            .collect();
-        found.sort_by_key(|&(_, x, _)| x);
-        // Already-minimized windows join at the end, so swiping can still reach them.
-        found.extend(minimized.into_iter().map(|id| (id, i32::MAX, NEW_WINDOW_WIDTH)));
-
-        let fg = win::id(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() });
-        for (id, _, frac) in found {
-            win::remember_original(id);
-            let width = if self.settings.full_screen_mode { 1.0 } else { snap_width(frac) };
-            self.strip.push(id, width);
-            if win::is_minimized(id) {
-                self.strip.set_minimized(id, true);
+        let fg = win::foreground();
+        for screen in &mut screens {
+            let mine = candidates.iter().copied().filter(|&id| win::monitor_of(id) == screen.monitor);
+            let (minimized, open): (Vec<Id>, Vec<Id>) = mine.partition(|&id| win::is_minimized(id));
+            let vw = screen.viewport.w.max(1) as f32;
+            let mut found: Vec<(Id, i32, f32)> = open
+                .into_iter()
+                .filter_map(|id| {
+                    let f = win::frame_rect(id)?;
+                    Some((id, f.x, f.w as f32 / vw))
+                })
+                .collect();
+            found.sort_by_key(|&(_, x, _)| x);
+            // Already-minimized windows join at the end, so swiping can still reach them.
+            found.extend(minimized.into_iter().map(|id| (id, i32::MAX, NEW_WINDOW_WIDTH)));
+            for (id, _, frac) in found {
+                win::remember_original(id);
+                let width = if self.settings.full_screen_mode { 1.0 } else { snap_width(frac) };
+                screen.strip.push(id, width);
+                if win::is_minimized(id) {
+                    screen.strip.set_minimized(id, true);
+                }
+                log!("adopt  {:>10x} {} [{}]", id, win::title(id), screen.device);
             }
-            log!("adopt  {:>10x} {}", id, win::title(id));
+            screen.strip.focus_window(fg);
         }
-        self.strip.focus_window(fg);
+        // Start on the screen with the active window, else the primary one.
+        let primary = monitors.iter().position(|m| m.primary).unwrap_or(0);
+        let active = screens.iter().position(|s| s.strip.contains(fg)).unwrap_or(primary);
+        let screen = screens.remove(active);
+        self.load_screen(screen);
+        self.others = screens;
+        self.relayout_all();
+    }
+
+    // ---- screens ----
+
+    fn take_screen(&mut self) -> Screen {
+        Screen {
+            monitor: self.monitor,
+            device: std::mem::take(&mut self.device),
+            viewport: self.viewport,
+            strip: std::mem::take(&mut self.strip),
+        }
+    }
+
+    fn load_screen(&mut self, s: Screen) {
+        self.monitor = s.monitor;
+        self.device = s.device;
+        self.viewport = s.viewport;
+        self.strip = s.strip;
+        self.last_snapshot = None;
+    }
+
+    /// Finish any motion on the active screen before switching away from it.
+    fn settle(&mut self) {
+        if self.swiping {
+            self.end_swipe();
+        }
+        if let Some(a) = self.anim.take() {
+            self.strip.scroll = a.to;
+            self.apply();
+        }
+        self.stop_anim();
+    }
+
+    /// Make `monitor`'s screen the active one. False if Reel doesn't know that monitor.
+    fn activate_monitor(&mut self, monitor: isize) -> bool {
+        if monitor == self.monitor {
+            return true;
+        }
+        let Some(i) = self.others.iter().position(|s| s.monitor == monitor) else { return false };
+        self.settle();
+        let next = self.others.swap_remove(i);
+        let current = self.take_screen();
+        self.others.push(current);
+        self.load_screen(next);
+        log!("screen {}", self.device);
+        true
+    }
+
+    /// Make the screen whose strip holds `id` active. False if no strip has it.
+    fn activate_window(&mut self, id: Id) -> bool {
+        if self.strip.contains(id) {
+            return true;
+        }
+        match self.others.iter().find(|s| s.strip.contains(id)).map(|s| s.monitor) {
+            Some(m) => self.activate_monitor(m),
+            None => false,
+        }
+    }
+
+    fn relayout_all(&mut self) {
+        let home = self.monitor;
+        let monitors: Vec<isize> = self.others.iter().map(|s| s.monitor).collect();
+        for m in monitors {
+            self.activate_monitor(m);
+            self.relayout(false);
+        }
+        self.activate_monitor(home);
         self.relayout(false);
+    }
+
+    fn send_to_next_monitor(&mut self) {
+        let Some(id) = self.strip.focused_window() else { return };
+        if self.others.is_empty() {
+            return;
+        }
+        // Next screen to the right (wrapping), by position on the desktop.
+        let mut order: Vec<(i32, i32, isize)> =
+            self.others.iter().map(|s| (s.viewport.x, s.viewport.y, s.monitor)).collect();
+        order.push((self.viewport.x, self.viewport.y, self.monitor));
+        order.sort();
+        let here = order.iter().position(|o| o.2 == self.monitor).unwrap_or(0);
+        let next = order[(here + 1) % order.len()].2;
+        let minimized = self.strip.is_minimized(id);
+        self.strip.remove(id);
+        self.placed.remove(&id);
+        self.relayout(true);
+        self.activate_monitor(next);
+        self.strip.insert_after_focused(id, self.new_window_width());
+        if minimized {
+            self.strip.set_minimized(id, true);
+        }
+        log!("send   {:>10x} -> {}", id, self.device);
+        self.relayout(true);
+        self.focus_current();
     }
 
     /// Stop managing and put every window back where it was.
@@ -166,9 +299,11 @@ impl App {
         self.pending.clear();
         self.placed.clear();
         self.strip = Strip::new(self.settings.gap);
+        self.others.clear();
         self.last_snapshot = None;
         overlay::hide();
         overview::close();
+        tabbar::hide_all();
         win::restore_all_originals();
     }
 
@@ -220,6 +355,10 @@ impl App {
             self.toggle_float();
             return;
         }
+        if let Cmd::SendToNextMonitor = cmd {
+            self.send_to_next_monitor();
+            return;
+        }
         if let Cmd::ToggleIndicator = cmd {
             self.settings.show_indicator = !self.settings.show_indicator;
             self.settings.save();
@@ -232,9 +371,12 @@ impl App {
         }
         let s = &mut self.strip;
         let changed = match cmd {
-            Cmd::Layout(_) | Cmd::ToggleFullScreenMode | Cmd::ToggleFloat | Cmd::ToggleIndicator => {
-                false
-            }
+            Cmd::Layout(_)
+            | Cmd::ToggleFullScreenMode
+            | Cmd::ToggleFloat
+            | Cmd::ToggleIndicator
+            | Cmd::SendToNextMonitor => false,
+            Cmd::ToggleTabs => s.toggle_tabs(),
             Cmd::FocusLeft => s.focus_column(-1),
             Cmd::FocusRight => s.focus_column(1),
             Cmd::FocusUp => s.focus_row(-1),
@@ -296,13 +438,13 @@ impl App {
             return;
         }
         match event {
-            EVENT_SYSTEM_MINIMIZESTART if self.strip.contains(id) => {
+            EVENT_SYSTEM_MINIMIZESTART if self.activate_window(id) => {
                 // Keep its spot on the strip (an empty gap); reaching it again restores it.
                 log!("min    {:>10x}", id);
                 self.strip.set_minimized(id, true);
                 self.relayout(true);
             }
-            EVENT_SYSTEM_MINIMIZEEND if self.strip.contains(id) => {
+            EVENT_SYSTEM_MINIMIZEEND if self.activate_window(id) => {
                 log!("restore {:>9x}", id);
                 self.strip.set_minimized(id, false);
                 self.sync_minimized(); // "restore all" may skip events for other windows
@@ -310,7 +452,8 @@ impl App {
                 self.relayout(true);
             }
             EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED | EVENT_SYSTEM_MINIMIZEEND => {
-                if !self.strip.contains(id) && !self.pending.iter().any(|&(p, _)| p == id) {
+                let known = self.strip.contains(id) || self.others.iter().any(|s| s.strip.contains(id));
+                if !known && !self.pending.iter().any(|&(p, _)| p == id) {
                     self.pending.push((id, Instant::now()));
                     unsafe {
                         SetTimer(Some(win::hwnd(self.own)), TIMER_PENDING, 40, None);
@@ -321,6 +464,9 @@ impl App {
                 self.pending.retain(|&(p, _)| p != id);
                 if event == EVENT_OBJECT_DESTROY {
                     self.floating.remove(&id);
+                }
+                if !self.activate_window(id) {
+                    return;
                 }
                 let was_focused = self.strip.focused_window() == Some(id);
                 if self.strip.remove(id) {
@@ -334,6 +480,11 @@ impl App {
                 }
             }
             EVENT_SYSTEM_FOREGROUND => {
+                // Follow focus to its screen. A parked window sits off every monitor, so
+                // find it by strip first and only fall back to where the window is.
+                if !self.activate_window(id) {
+                    self.activate_monitor(win::monitor_of(id));
+                }
                 let synced = self.sync_minimized();
                 if synced && self.strip.contains(id) {
                     self.strip.focus_window(id);
@@ -348,19 +499,28 @@ impl App {
                 }
             }
             EVENT_SYSTEM_MOVESIZESTART => {
-                if self.strip.contains(id) {
+                if self.activate_window(id) {
                     self.dragging = Some(id);
                 }
             }
             EVENT_SYSTEM_MOVESIZEEND => {
                 self.dragging = None;
-                if !self.strip.contains(id) {
+                if !self.activate_window(id) {
                     return;
                 }
-                if win::monitor_of(id) != self.monitor {
-                    // Dragged to another screen: let it go.
+                let landed = win::monitor_of(id);
+                if landed != self.monitor {
+                    // Dragged to another screen: it joins that screen's strip.
                     self.strip.remove(id);
-                    win::forget_original(id);
+                    self.placed.remove(&id);
+                    self.relayout(true);
+                    if self.activate_monitor(landed) {
+                        self.strip.insert_after_focused(id, self.new_window_width());
+                        self.relayout(true);
+                    } else {
+                        win::forget_original(id);
+                    }
+                    return;
                 } else if let (Some(now), Some(before)) = (win::frame_rect(id), self.placed.get(&id))
                     && (now.w - before.w).abs() > 2
                 {
@@ -402,11 +562,13 @@ impl App {
         let (ready, waiting): (Vec<_>, Vec<_>) =
             self.pending.drain(..).partition(|&(_, t)| now - t >= SETTLE);
         self.pending = waiting;
-        let mut added = false;
         for (id, _) in ready {
-            if !self.strip.contains(id) && self.should_manage(id) {
+            let known = self.strip.contains(id) || self.others.iter().any(|s| s.strip.contains(id));
+            // New windows join the strip of the screen they opened on.
+            if !known && self.activate_monitor(win::monitor_of(id)) && self.should_manage(id) {
                 self.adopt_new(id);
-                added = true;
+                self.relayout(true);
+                self.focus_current();
             }
         }
         if self.pending.is_empty() {
@@ -414,23 +576,74 @@ impl App {
                 let _ = KillTimer(Some(win::hwnd(self.own)), TIMER_PENDING);
             }
         }
-        if added {
-            self.relayout(true);
-            self.focus_current();
-        }
     }
 
+    /// Monitors were added, removed, mirrored or changed resolution.
     pub fn on_display_change(&mut self) {
         if !self.enabled {
             return;
         }
-        self.monitor = win::primary_monitor();
-        self.viewport = win::work_area(self.monitor);
-        self.relayout(false);
+        let monitors = win::monitors();
+        if monitors.is_empty() {
+            return;
+        }
+        self.settle();
+        let active_device = self.device.clone();
+        let mut screens = std::mem::take(&mut self.others);
+        screens.push(self.take_screen());
+
+        // Keep screens whose monitor is still there (matched by name; handles can change).
+        let mut kept: Vec<Screen> = Vec::new();
+        let mut orphans: Vec<(Id, bool)> = Vec::new();
+        for mut s in screens {
+            match monitors.iter().find(|m| m.device == s.device) {
+                Some(m) => {
+                    s.monitor = m.handle;
+                    s.viewport = m.work;
+                    s.strip.tab_bar_h = (30.0 * win::scale_of(m.handle)) as i32;
+                    kept.push(s);
+                }
+                None => {
+                    // Monitor unplugged (or now mirrored): its windows move to the main screen.
+                    let ids: Vec<Id> = s.strip.columns.iter().flat_map(|c| c.windows.clone()).collect();
+                    orphans.extend(ids.into_iter().map(|id| (id, s.strip.is_minimized(id))));
+                }
+            }
+        }
+        for m in &monitors {
+            if !kept.iter().any(|s| s.device == m.device) {
+                kept.push(self.new_screen(m));
+            }
+        }
+        let primary = monitors.iter().find(|m| m.primary).map_or(&monitors[0].device, |m| &m.device);
+        let home = kept.iter().position(|s| &s.device == primary).unwrap_or(0);
+        let width = self.new_window_width();
+        for (id, minimized) in orphans {
+            kept[home].strip.push(id, width);
+            if minimized {
+                kept[home].strip.set_minimized(id, true);
+            }
+        }
+        log!("displays changed: {} screen(s)", kept.len());
+
+        let active = kept.iter().position(|s| s.device == active_device).unwrap_or(home);
+        let screen = kept.remove(active);
+        self.load_screen(screen);
+        self.others = kept;
+        self.monitor_rects = monitors.iter().map(|m| m.full).collect();
+        self.placed.clear();
+        self.relayout_all();
     }
 
     pub fn swipe(&mut self, ev: Swipe) {
-        if !self.enabled || self.strip.columns.is_empty() {
+        if !self.enabled {
+            return;
+        }
+        // A swipe works on the screen the mouse pointer is on.
+        if matches!(ev, Swipe::Begin | Swipe::Up) && !overview::is_open() {
+            self.activate_monitor(win::cursor_monitor());
+        }
+        if self.strip.columns.is_empty() {
             return;
         }
         if overview::is_open() {
@@ -507,6 +720,9 @@ impl App {
     /// The user picked a window in the overview.
     pub fn pick(&mut self, id: Id) {
         log!("pick   {:>10x} {}", id, win::title(id));
+        if !self.activate_window(id) {
+            return;
+        }
         if self.strip.focus_window(id) || self.strip.is_minimized(id) {
             self.relayout(true);
         }
@@ -521,6 +737,7 @@ impl App {
         if !self.enabled || overview::is_open() {
             return;
         }
+        self.activate_monitor(win::cursor_monitor());
         self.wheel_acc += delta;
         while self.wheel_acc.abs() >= 120 {
             let step = self.wheel_acc.signum();
@@ -595,9 +812,14 @@ impl App {
             if Some(p.id) == self.dragging {
                 continue;
             }
-            let rect = if p.visible {
+            // A movie, game or slideshow in full screen: leave it exactly as it is.
+            if win::is_fullscreen(p.id) {
+                self.placed.remove(&p.id);
+                continue;
+            }
+            let rect = if p.visible && !self.spills_onto_other_monitor(p.rect) {
                 p.rect
-            } else if p.rect.x >= self.viewport.right() {
+            } else if p.rect.x >= self.viewport.right() || (p.visible && p.rect.right() > self.viewport.right()) {
                 Rect { x: vs.right() + PARK_MARGIN, ..p.rect }
             } else {
                 Rect { x: vs.x - p.rect.w - PARK_MARGIN, ..p.rect }
@@ -607,11 +829,49 @@ impl App {
                 self.placed.insert(p.id, rect);
             }
         }
+        self.sync_tab_bars();
         // Only pop the indicator up when something visibly changed.
         let snap = self.snapshot();
-        if self.settings.show_indicator && self.last_snapshot.as_ref() != Some(&snap) {
+        if self.settings.show_indicator
+            && self.last_snapshot.as_ref() != Some(&snap)
+            && !win::is_fullscreen(win::foreground()) // never pop up over a movie
+        {
             self.show_indicator();
         }
+    }
+
+    /// A column half off its screen would show its overflow on a neighbouring monitor;
+    /// such columns are parked instead. (With one screen this is never true.)
+    fn spills_onto_other_monitor(&self, r: Rect) -> bool {
+        let vp = self.viewport;
+        if r.x >= vp.x && r.right() <= vp.right() {
+            return false;
+        }
+        self.monitor_rects.iter().any(|m| {
+            let inside_own = m.x <= vp.x && m.right() >= vp.right() && m.y <= vp.y && m.y + m.h >= vp.y + vp.h;
+            !inside_own && r.x < m.right() && r.right() > m.x && r.y < m.y + m.h && r.y + r.h > m.y
+        })
+    }
+
+    /// Tab bars for every screen's tabbed columns (inactive screens keep theirs too).
+    fn sync_tab_bars(&self) {
+        let to_bars = |strip: &Strip, vp: Rect| -> Vec<tabbar::Bar> {
+            strip
+                .tab_bars(vp)
+                .into_iter()
+                .filter(|b| b.visible)
+                .map(|b| tabbar::Bar {
+                    rect: b.rect,
+                    tabs: b.windows.iter().map(|&id| (id, win::title(id), strip.is_minimized(id))).collect(),
+                    active: b.active,
+                })
+                .collect()
+        };
+        let mut bars = to_bars(&self.strip, self.viewport);
+        for s in &self.others {
+            bars.extend(to_bars(&s.strip, s.viewport));
+        }
+        tabbar::sync(&bars);
     }
 
     fn snapshot(&self) -> overlay::Snapshot {
