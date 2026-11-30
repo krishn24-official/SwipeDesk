@@ -180,6 +180,10 @@ pub fn restore(id: Id) {
     }
 }
 
+pub fn is_maximized(id: Id) -> bool {
+    unsafe { IsZoomed(hwnd(id)).as_bool() }
+}
+
 pub fn is_minimized(id: Id) -> bool {
     unsafe { IsIconic(hwnd(id)).as_bool() }
 }

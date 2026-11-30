@@ -50,6 +50,8 @@ pub struct Column {
     pub width: f32,
     /// Show one window at a time at full height, with a tab bar on top.
     pub tabbed: bool,
+    /// Width before the maximize button made this column full width.
+    pub restore_width: Option<f32>,
 }
 
 impl Column {
@@ -58,7 +60,7 @@ impl Column {
     }
 
     fn with(windows: Vec<Id>, width: f32) -> Self {
-        Self { windows, focused: 0, width, tabbed: false }
+        Self { windows, focused: 0, width, tabbed: false, restore_width: None }
     }
 
     /// Tabs only make sense with more than one window.
@@ -444,6 +446,22 @@ impl Strip {
         col.windows.iter().copied().find(|&id| !self.is_minimized(id)).unwrap_or(f)
     }
 
+    /// The maximize button: make the window's column full width, or (pressed again on a
+    /// full-width column) go back to the width it had. Stacks and tabs stay as they are.
+    pub fn toggle_full_width(&mut self, id: Id) -> bool {
+        let Some((c, _)) = self.find(id) else { return false };
+        let col = &mut self.columns[c];
+        if col.width < 0.99 {
+            col.restore_width = Some(col.width);
+            col.width = 1.0;
+        } else if let Some(w) = col.restore_width.take() {
+            col.width = w;
+        } else {
+            return false; // already full width with nothing to go back to
+        }
+        true
+    }
+
     pub fn toggle_tabs(&mut self) -> bool {
         let Some(col) = self.columns.get_mut(self.focused) else { return false };
         col.tabbed = !col.tabbed;
@@ -781,6 +799,22 @@ mod tests {
         s.toggle_tabs();
         assert!(s.tab_bars(vp).is_empty());
         assert!(s.layout(vp).iter().all(|p| p.visible)); // back to a split stack
+    }
+
+    #[test]
+    fn maximize_toggles_full_width_and_keeps_the_tab_group() {
+        let mut s = strip(&[1, 2, 3]);
+        s.focused = 1;
+        s.stack_left();
+        s.toggle_tabs(); // [1, 2] tabbed at 0.5, [3]
+        assert!(s.toggle_full_width(1));
+        assert_eq!(s.columns[0].width, 1.0);
+        assert_eq!(s.columns[0].windows, vec![1, 2]);
+        assert!(s.columns[0].tabbed);
+        assert!(s.toggle_full_width(2)); // maximize again (any window in it): back to half
+        assert_eq!(s.columns[0].width, 0.5);
+        s.columns[1].width = 1.0;
+        assert!(!s.toggle_full_width(3)); // full already, nothing remembered
     }
 
     #[test]

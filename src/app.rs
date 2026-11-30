@@ -4,7 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW,
+    EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
+    EVENT_OBJECT_SHOW,
     EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
     EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, KillTimer,
     SetTimer,
@@ -96,6 +97,7 @@ pub struct App {
     floating: HashSet<Id>,
     last_snapshot: Option<overlay::Snapshot>,
     wheel_acc: i32,
+    last_maximize: Option<(Id, Instant)>,
 }
 
 macro_rules! log {
@@ -123,6 +125,7 @@ impl App {
             floating: HashSet::new(),
             last_snapshot: None,
             wheel_acc: 0,
+            last_maximize: None,
         }
     }
 
@@ -438,6 +441,24 @@ impl App {
             return;
         }
         match event {
+            // Fires for every window move, so bail out cheaply unless a strip window just
+            // got maximized (maximize button or double-click on the title bar).
+            EVENT_OBJECT_LOCATIONCHANGE => {
+                if !win::is_maximized(id) || win::is_fullscreen(id) || !self.activate_window(id) {
+                    return;
+                }
+                // One maximize sends several of these; act once.
+                if self.last_maximize.is_some_and(|(w, t)| w == id && t.elapsed() < Duration::from_millis(500)) {
+                    return;
+                }
+                self.last_maximize = Some((id, Instant::now()));
+                let changed = self.strip.toggle_full_width(id);
+                log!("max    {:>10x} -> full width: {changed}", id);
+                self.strip.focus_window(id);
+                // Re-laying out un-maximizes it into its (now wider) column spot.
+                self.placed.remove(&id);
+                self.relayout(true);
+            }
             EVENT_SYSTEM_MINIMIZESTART if self.activate_window(id) => {
                 // Keep its spot on the strip (an empty gap); reaching it again restores it.
                 log!("min    {:>10x}", id);
@@ -885,7 +906,12 @@ impl App {
                 .map(|(c, (x, w))| overlay::Column {
                     x: x as f32,
                     w: w as f32,
-                    windows: c.windows.iter().map(|&id| self.strip.is_minimized(id)).collect(),
+                    // A tab group shows one window at a time, so it's one block, not a stack.
+                    windows: if c.shows_tabs() {
+                        vec![false]
+                    } else {
+                        c.windows.iter().map(|&id| self.strip.is_minimized(id)).collect()
+                    },
                 })
                 .collect(),
             focused: self.strip.focused,
