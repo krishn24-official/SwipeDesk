@@ -1,4 +1,4 @@
-"""Draw Reel's icon (a strip of three windows, the middle one focused) and write a
+"""Draw SwipeDesk's icon (a strip of three windows, the middle one focused) and write a
 multi-size .ico. Standard library only: pixels are drawn with 4x supersampling for
 smooth edges, encoded as PNG, and packed into an ICO container.
 

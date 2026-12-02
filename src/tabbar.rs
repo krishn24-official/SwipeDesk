@@ -42,7 +42,7 @@ pub fn init(main: HWND) {
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
-            lpszClassName: w!("ReelTabBar"),
+            lpszClassName: w!("SwipeDeskTabBar"),
             hCursor: LoadCursorW(None, IDC_HAND).unwrap_or_default(),
             ..Default::default()
         };
@@ -56,8 +56,8 @@ fn new_bar_window() -> Option<isize> {
         let instance = GetModuleHandleW(None).ok()?;
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            w!("ReelTabBar"),
-            w!("Reel tabs"),
+            w!("SwipeDeskTabBar"),
+            w!("SwipeDesk tabs"),
             WS_POPUP,
             0,
             0,

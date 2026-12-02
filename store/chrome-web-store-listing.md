@@ -1,19 +1,19 @@
-# Chrome Web Store listing: Reel Tabs
+# Chrome Web Store listing: SwipeDesk Tabs
 
 Everything to paste into the Chrome Web Store developer dashboard
 (https://chrome.google.com/webstore/devconsole). One-time developer registration fee: US $5.
 
 ## Upload
 
-`Reel-Tabs-<version>-chrome.zip` from the GitHub release (or zip the *contents* of the
+`SwipeDesk-Tabs-<version>-chrome.zip` from the GitHub release (or zip the *contents* of the
 `chrome-extension` folder: `manifest.json` must be at the top level of the zip).
 
 ## Store listing tab
 
-**Name:** Reel Tabs
+**Name:** SwipeDesk Tabs
 
 **Summary** (max 132 characters):
-> Pop Chrome tabs into their own windows with one key, and gather them back. Pairs with the free Reel window manager for Windows.
+> Pop Chrome tabs into their own windows with one key, and gather them back. Pairs with the free SwipeDesk window manager for Windows.
 
 **Description:**
 > Work with several Chrome tabs side by side.
@@ -22,14 +22,14 @@ Everything to paste into the Chrome Web Store developer dashboard
 > • Alt+Shift+G sends every popped-out tab back to the window it came from, from any window.
 > • Click the toolbar button to pop out the current tab.
 >
-> Only windows Reel Tabs created are gathered; your other Chrome windows are never touched.
+> Only windows SwipeDesk Tabs created are gathered; your other Chrome windows are never touched.
 >
-> Best with Reel, a free scrolling window manager for Windows 10/11: each popped-out tab lands
-> on Reel's strip next to the one you're on, so you can swipe between tabs with three fingers,
+> Best with SwipeDesk, a free scrolling window manager for Windows 10/11: each popped-out tab lands
+> on SwipeDesk's strip next to the one you're on, so you can swipe between tabs with three fingers,
 > put four of them in a grid, or see them all in an overview.
-> Download Reel: https://github.com/krishn24-official/Window-Slider/releases/latest
+> Download SwipeDesk: https://github.com/krishn24-official/Window-Slider/releases/latest
 >
-> Private by design: Reel Tabs can't read your pages, URLs or tab titles, and collects nothing.
+> Private by design: SwipeDesk Tabs can't read your pages, URLs or tab titles, and collects nothing.
 > Shortcuts can be changed at chrome://extensions/shortcuts.
 
 **Category:** Productivity → Workflow & Planning (or Tools)
@@ -38,7 +38,7 @@ Everything to paste into the Chrome Web Store developer dashboard
 
 **Store icon:** `store/store-icon-128.png`
 
-**Screenshots** (1280×800 or 640×400, at least one): take them yourself with Reel running. For
+**Screenshots** (1280×800 or 640×400, at least one): take them yourself with SwipeDesk running. For
 example two or four popped-out tabs in a grid (Ctrl+Alt+4), and the overview (Ctrl+Alt+O). Use
 pages without personal information (no email, CV or account pages).
 

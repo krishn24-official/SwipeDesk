@@ -1,4 +1,4 @@
-//! Thin wrappers over the Win32 calls Reel needs.
+//! Thin wrappers over the Win32 calls SwipeDesk needs.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -245,7 +245,7 @@ pub fn monitors() -> Vec<Monitor> {
 }
 
 /// Covers its whole monitor (taskbar included): a movie, game or slideshow in full screen.
-/// Reel leaves these alone. A strip window never covers the taskbar, so it can't match.
+/// SwipeDesk leaves these alone. A strip window never covers the taskbar, so it can't match.
 pub fn is_fullscreen(id: Id) -> bool {
     let h = hwnd(id);
     let mut wr = RECT::default();

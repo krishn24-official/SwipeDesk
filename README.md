@@ -1,118 +1,133 @@
-﻿# Reel
+# SwipeDesk
 
-A scrolling window manager for Windows. All your app windows sit side by side on one
-horizontal strip that can run past the edge of the screen. Move along the strip with
-shortcuts; the strip scrolls so the focused window is always fully visible.
+**Swipe through your windows.** A scrolling window manager for Windows 10 and 11: every app
+window sits side by side on one long horizontal strip that runs past the edge of the screen.
+Glide along it with three fingers on the touchpad, the keyboard, or Alt + mouse wheel.
 
-Free and open source (MIT). Windows 10/11.
+Free and open source (MIT). Never connects to the internet ([PRIVACY.md](PRIVACY.md)).
 
 ## Download
 
-1. Get **Reel-…-windows-x64.zip** from the
+1. Get **SwipeDesk-…-windows-x64.zip** from the
    [latest release](https://github.com/krishn24-official/Window-Slider/releases/latest) and unzip it.
-2. Double-click **reel.exe**. The Reel icon appears in the tray (under the **^** by the clock).
+2. Double-click **swipedesk.exe**. The SwipeDesk icon appears in the tray (under the **^** by the clock).
 3. Optional: right-click the tray icon → **Start with Windows**.
 
-Windows may say **"Windows protected your PC"** because Reel isn't code-signed yet: click
+Windows may say **"Windows protected your PC"** because SwipeDesk isn't code-signed yet: click
 **More info → Run anyway**. Quitting (tray menu or Ctrl+Alt+Q) puts every window back where it was.
-Reel never connects to the internet; see [PRIVACY.md](PRIVACY.md).
 
-## Build from source
+For 3-finger swipes, turn off Windows' own: Settings → Bluetooth & devices → Touchpad →
+Three-finger gestures → Swipes: **Nothing**.
 
-    cargo run               # debug build, console shows logs and shortcuts
-    cargo build --release   # target\release\reel.exe, standalone, tray icon only
-    cargo test
-    node tools/test_extension.js chrome-extension/background.js
+## All shortcuts
 
-Releases: push a tag like `v0.1.0`; `.github/workflows/release.yml` builds, tests and publishes
-the zips. `store/` holds the Chrome Web Store listing text and icon.
+### Touchpad and mouse
 
-## Shortcuts
-
-| Keys | Action |
+| Gesture | What it does |
 |---|---|
-| Ctrl+Alt+Left / Right | Focus column on the left / right |
-| Ctrl+Alt+Up / Down | Focus window above / below in a stack |
-| Ctrl+Alt+Shift+Left / Right | Move column left / right |
-| Ctrl+Alt+R | Cycle width: 1/3, 1/2, 2/3, full |
-| Ctrl+Alt+K | Stack window into the column on its left |
-| Ctrl+Alt+T | Turn a stack into tabs (one window at a time, full height, tab bar on top) / back |
+| 3-finger swipe left / right | Slide the strip with your fingers; lift to settle on a window (a quick flick goes further) |
+| 3-finger swipe past the last (or first) window | Wrap around to the other end |
+| 3-finger swipe up / down | Open / close the overview |
+| Alt + mouse wheel | One window left / right (two-finger scroll with Alt held works too) |
+| Click a window, Alt+Tab, or the taskbar | The strip scrolls to that window |
+| Window's maximize button (or double-click its title bar) | Make its column full width; again = back to the old width |
+| Drag a window's edge | Its column keeps the new width |
+
+### Moving around
+
+| Keys | What it does |
+|---|---|
+| Ctrl+Alt+← / → | Previous / next window (wraps around at the ends) |
+| Ctrl+Alt+↑ / ↓ | Window above / below in a stack, or previous / next tab |
+| Ctrl+Alt+O | Overview: every window as a live thumbnail |
+
+### Arranging
+
+| Keys | What it does |
+|---|---|
+| Ctrl+Alt+Shift+← / → | Move the window left / right along the strip |
+| Ctrl+Alt+R | Cycle width: 1/3 → 1/2 → 2/3 → full |
+| Ctrl+Alt+K | Stack the window under the one on its left (both visible, one above the other) |
+| Ctrl+Alt+U | Take the window out of its stack into its own column |
+| Ctrl+Alt+T | Turn a stack into tabs (one window at a time, full height, tab bar on top), and back |
+| Ctrl+Alt+Space | Float the window: off the strip, centred, left alone; again = back on the strip. If another app owns Ctrl+Alt+Space (the Copilot app can), it's **Ctrl+Alt+Shift+Space** |
 | Ctrl+Alt+N | Send the window to the next monitor |
-| Ctrl+Alt+U | Unstack window into its own column |
-| Ctrl+Alt+1 ... 8 | Layouts (below) |
-| Ctrl+Alt+O | Overview: every window as a live thumbnail (click, or arrows + Enter; Esc closes) |
-| Ctrl+Alt+Space | Float the active window (off the strip, centred) / put it back |
-| Ctrl+Alt+F | Full-screen mode on/off |
-| Ctrl+Alt+P | Pause / resume (pausing restores windows) |
-| Ctrl+Alt+Q | Quit (restores windows) |
 
-**3-finger swipe left/right** on a Precision Touchpad slides the strip with your fingers. Lift to settle on the nearest column; a quick flick goes further. First set Windows' own swipe to off: Settings > Bluetooth & devices > Touchpad > Three-finger gestures > Swipes: **Nothing**.
+### Layouts and grids
 
-## Layouts
-
-Arrange the focused window and the ones after it to fill the screen. The rest stay on the strip.
-Also in the tray icon menu under **Layouts**.
+They take the focused window and the ones after it on the strip. Also in the tray menu → **Layouts**.
 
 | Keys | Layout |
 |---|---|
 | Ctrl+Alt+1 | Full screen |
 | Ctrl+Alt+2 | 2 side by side |
 | Ctrl+Alt+3 | 3 side by side |
-| Ctrl+Alt+4 | Grid of 4 (2 x 2) |
+| Ctrl+Alt+4 | Grid of 4 (2 × 2) |
 | Ctrl+Alt+5 | Grid of 5 (2 + 1 + 2) |
-| Ctrl+Alt+6 | Grid of 6 (3 x 2) |
-| Ctrl+Alt+7 | 2 stacked + 1 |
-| Ctrl+Alt+8 | 1 + 2 stacked |
+| Ctrl+Alt+6 | Grid of 6 (3 × 2) |
+| Ctrl+Alt+7 | 2 stacked + 1 big |
+| Ctrl+Alt+8 | 1 big + 2 stacked |
 
-**3-finger swipe up** opens the overview, **down** closes it. **Alt + mouse wheel** moves one window left/right.
+### Modes and app
 
-The strip **wraps around**: after the last window comes the first. With keys and the wheel it's one step; when swiping, push a little past the end and lift. Turn off with `wrap_around=false` in Edit settings.
+| Keys | What it does |
+|---|---|
+| Ctrl+Alt+F | Full-screen mode: every window full screen, swipe flips between them. After a grid, puts everything back to full screen; pressed again, turns the mode off |
+| Ctrl+Alt+P | Pause (puts every window back) / resume |
+| Ctrl+Alt+Q | Quit (puts every window back) |
 
-Clicking a window, Alt+Tab, or the taskbar also scrolls the strip to that window.
-Resizing a window with the mouse keeps the new width for its column.
+### In the overview
+
+| Keys | What it does |
+|---|---|
+| Click, or arrow keys + Enter | Jump to that window |
+| Esc, click the background, or 3-finger swipe down | Close |
+
+### In Chrome (SwipeDesk Tabs extension)
+
+| Keys | What it does |
+|---|---|
+| Alt+Shift+D | Pop the current tab, or every Ctrl+clicked tab, out into its own window |
+| Alt+Shift+G | Send every popped-out tab back to the window it came from |
+| Toolbar button | Pop the current tab out |
+| (unassigned) | Pop every tab in this window out; set a key at `chrome://extensions/shortcuts` |
+
+## Good to know
+
+- **Minimized windows** keep their spot on the strip (an empty gap); swiping or pressing onto it brings the window back.
+- **Virtual desktops**: windows on another desktop take no space, and come back in the same place, stack and width when you switch back.
+- **Full-screen apps** (movies, games, slideshows) are left alone, and the position indicator never covers them.
+- **Multiple monitors** (Extend mode): each monitor has its own strip. Swipes and Alt + wheel act on the monitor under the mouse pointer. Dragging a window to another monitor moves it to that strip; unplugging a monitor moves its windows to the main screen. Mirrored displays count as one screen.
+- **Position indicator**: the mini-map at the bottom while the strip moves. Blue = focused, hollow = minimized, white frame = what's on screen.
 
 ## Tray menu
 
-Right-click the tray icon for: Full-screen mode, Layouts, **Show position indicator** (the mini-map that appears at the bottom while the strip moves: blue = focused, hollow = minimized, white frame = what's on screen), **Start with Windows** (release build only), **Edit settings...** (swipe speed and direction, gap between windows, Alt + wheel; save, then Pause + Resume), Pause, Quit.
+Right-click the tray icon: Full-screen mode · Layouts · Show position indicator · Start with Windows ·
+**Edit settings...** · Pause · Quit.
 
-Settings are saved in `%APPDATA%\Reel\settings.txt`.
+**Edit settings** opens `%APPDATA%\SwipeDesk\settings.txt` in Notepad: swipe speed and direction,
+gap between windows, Alt + wheel, wrap-around. Save, then Pause + Resume (Alt + wheel needs a restart).
 
-## Chrome tabs side by side (Reel Tabs extension)
+## Chrome extension install
 
-Reel moves windows, and Chrome tabs live inside one window, so the companion extension in
-`chrome-extension/` pops tabs out into their own windows for Reel to lay out:
+Until it's on the Chrome Web Store: open `chrome://extensions`, turn on **Developer mode**, click
+**Load unpacked**, and pick the `chrome-extension` folder from the download. It can't read your
+pages, URLs or tab titles.
 
-| Keys (in Chrome) | Action |
-|---|---|
-| Alt+Shift+D | Pop the current tab (or every Ctrl+clicked tab) out into its own window |
-| Alt+Shift+G | Gather popped-out tabs back into this window |
-| (set your own) | Pop every tab in this window out |
-
-Install: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, pick the
-`chrome-extension` folder. Change keys at `chrome://extensions/shortcuts`. It needs no access to
-your pages or URLs.
-
-## Multiple monitors and full screen
-
-With displays **extended**, every monitor has its own strip. Swipes and Alt + wheel act on the
-monitor under the mouse pointer; shortcuts act on the monitor with the active window. Dragging a
-window to another monitor moves it to that monitor's strip. Unplugging a monitor moves its windows
-to the main screen. **Mirrored** displays count as one screen.
-
-Apps in full screen (movies, games, slideshows: anything covering the whole monitor including the
-taskbar) are left alone, and the position indicator never pops up over them.
-
-## Current limits (v0.1)
+## Current limits
 
 - Skips dialogs, non-resizable windows, always-on-top windows, and apps running as administrator
-  (unless Reel itself runs as administrator).
-- Swipe needs a Windows Precision Touchpad (most laptops since 2016).
-- No tab bar for stacks yet, no settings file yet.
+  (unless SwipeDesk itself runs as administrator).
+- 3-finger swipes need a Windows Precision Touchpad (most laptops since 2016).
+- Chrome shows a blank preview in the overview while it's off screen (it stops drawing when hidden).
 
+## Build from source
 
+    cargo run               # debug build, console shows logs and shortcuts
+    cargo build --release   # target\release\swipedesk.exe, standalone, tray icon only
+    cargo test
+    cargo clippy --all-targets
+    node tools/test_extension.js chrome-extension/background.js
 
-
-
-
-
-
+Releases: push a tag like `v0.2.0`; `.github/workflows/release.yml` tests, builds and publishes
+the zips. `store/` holds the Chrome Web Store listing text and icon.

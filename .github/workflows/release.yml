@@ -1,7 +1,7 @@
-# Push a tag like v0.1.0 and this builds Reel on GitHub's Windows machines, runs the
+# Push a tag like v0.1.0 and this builds SwipeDesk on GitHub's Windows machines, runs the
 # tests, and publishes a release with two downloads:
-#   Reel-<version>-windows-x64.zip   reel.exe + the Chrome extension + README + LICENSE
-#   Reel-Tabs-<version>-chrome.zip   the extension alone (the file to upload to the Chrome Web Store)
+#   SwipeDesk-<version>-windows-x64.zip   swipedesk.exe + the Chrome extension + README + LICENSE
+#   SwipeDesk-Tabs-<version>-chrome.zip   the extension alone (the file to upload to the Chrome Web Store)
 name: Release
 
 on:
@@ -29,13 +29,13 @@ jobs:
         shell: pwsh
         run: |
           $v = "${{ github.ref_name }}"
-          New-Item -ItemType Directory -Force dist/Reel | Out-Null
-          Copy-Item target/release/reel.exe, README.md, LICENSE, PRIVACY.md dist/Reel/
-          Copy-Item -Recurse chrome-extension dist/Reel/chrome-extension
-          ./tools/zip.ps1 -Source dist/Reel -Destination "dist/Reel-$v-windows-x64.zip"
-          ./tools/zip.ps1 -Source chrome-extension -Destination "dist/Reel-Tabs-$v-chrome.zip"
+          New-Item -ItemType Directory -Force dist/SwipeDesk | Out-Null
+          Copy-Item target/release/swipedesk.exe, README.md, LICENSE, PRIVACY.md dist/SwipeDesk/
+          Copy-Item -Recurse chrome-extension dist/SwipeDesk/chrome-extension
+          ./tools/zip.ps1 -Source dist/SwipeDesk -Destination "dist/SwipeDesk-$v-windows-x64.zip"
+          ./tools/zip.ps1 -Source chrome-extension -Destination "dist/SwipeDesk-Tabs-$v-chrome.zip"
 
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" dist/*.zip --title "Reel ${{ github.ref_name }}" --notes-file .github/release-notes.md
+        run: gh release create "${{ github.ref_name }}" dist/*.zip --title "SwipeDesk ${{ github.ref_name }}" --notes-file .github/release-notes.md

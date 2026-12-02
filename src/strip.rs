@@ -90,6 +90,8 @@ pub struct Strip {
     pub gap: i32,
     /// Minimized windows keep their spot on the strip (an empty gap).
     pub minimized: HashSet<Id>,
+    /// Windows on another virtual desktop: kept in place but taking no space.
+    pub hidden: HashSet<Id>,
     /// Height of the tab bar above a tabbed column, in pixels.
     pub tab_bar_h: i32,
 }
@@ -143,6 +145,41 @@ impl Strip {
         if minimized { self.minimized.insert(id) } else { self.minimized.remove(&id) }
     }
 
+    /// Not placed right now: minimized, or hidden by another virtual desktop.
+    fn is_shown(&self, id: Id) -> bool {
+        !self.minimized.contains(&id) && !self.hidden.contains(&id)
+    }
+
+    /// Windows on another virtual desktop (Windows "cloaks" them). Unlike minimized
+    /// windows they take no space and are skipped, but keep their place, width and
+    /// stack/tabs, so switching back restores the strip exactly.
+    pub fn set_hidden(&mut self, id: Id, hidden: bool) -> bool {
+        if !self.contains(id) {
+            return false;
+        }
+        let changed = if hidden { self.hidden.insert(id) } else { self.hidden.remove(&id) };
+        if changed && hidden {
+            self.move_focus_off_collapsed();
+        }
+        changed
+    }
+
+    /// A column whose windows are all on another virtual desktop.
+    pub fn is_collapsed(&self, c: usize) -> bool {
+        self.columns[c].windows.iter().all(|w| self.hidden.contains(w))
+    }
+
+    fn move_focus_off_collapsed(&mut self) {
+        if self.columns.is_empty() || !self.is_collapsed(self.focused) {
+            return;
+        }
+        let left = (0..self.focused).rev().find(|&c| !self.is_collapsed(c));
+        let right = (self.focused + 1..self.columns.len()).find(|&c| !self.is_collapsed(c));
+        if let Some(c) = left.or(right) {
+            self.focused = c;
+        }
+    }
+
     fn clamp_focus(&mut self) {
         self.focused = self.focused.min(self.columns.len().saturating_sub(1));
     }
@@ -162,6 +199,7 @@ impl Strip {
     pub fn remove(&mut self, id: Id) -> bool {
         let Some((c, r)) = self.find(id) else { return false };
         self.minimized.remove(&id);
+        self.hidden.remove(&id);
         let col = &mut self.columns[c];
         col.windows.remove(r);
         if col.windows.is_empty() {
@@ -186,9 +224,16 @@ impl Strip {
         changed
     }
 
+    /// Next column in direction `delta` (±1), skipping ones on another virtual desktop.
     fn neighbour(&self, delta: isize) -> Option<usize> {
-        let next = self.focused as isize + delta;
-        (next >= 0 && next < self.columns.len() as isize).then_some(next as usize)
+        let mut c = self.focused as isize + delta;
+        while c >= 0 && c < self.columns.len() as isize {
+            if !self.is_collapsed(c as usize) {
+                return Some(c as usize);
+            }
+            c += delta;
+        }
+        None
     }
 
     pub fn focus_column(&mut self, delta: isize) -> bool {
@@ -199,12 +244,20 @@ impl Strip {
 
     /// Like `focus_column`, but past the last column comes the first (and vice versa).
     pub fn focus_column_wrapping(&mut self, delta: isize) -> bool {
-        let n = self.columns.len() as isize;
-        if n < 2 {
-            return false;
+        if self.focus_column(delta) {
+            return true;
         }
-        self.focused = (self.focused as isize + delta).rem_euclid(n) as usize;
-        true
+        // At the end: continue from the far other end.
+        let n = self.columns.len();
+        let shown = |c: &usize| !self.is_collapsed(*c);
+        let wrapped = if delta > 0 { (0..n).find(shown) } else { (0..n).rev().find(shown) };
+        match wrapped {
+            Some(c) if c != self.focused => {
+                self.focused = c;
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn focus_row(&mut self, delta: isize) -> bool {
@@ -217,10 +270,11 @@ impl Strip {
         true
     }
 
-    /// Swap the focused column with its neighbour.
+    /// Move the focused column past its next visible neighbour.
     pub fn move_column(&mut self, delta: isize) -> bool {
         let Some(next) = self.neighbour(delta) else { return false };
-        self.columns.swap(self.focused, next);
+        let col = self.columns.remove(self.focused);
+        self.columns.insert(next, col);
         self.focused = next;
         true
     }
@@ -301,7 +355,7 @@ impl Strip {
     /// strip) into `shape`. Returns the index of the layout's first column.
     pub fn apply_layout(&mut self, shape: &[usize]) -> Option<usize> {
         // Only shown (not minimized) windows count towards the layout.
-        let shown_in = |c: &Column| c.windows.iter().filter(|&&w| !self.minimized.contains(&w)).count();
+        let shown_in = |c: &Column| c.windows.iter().filter(|&&w| self.is_shown(w)).count();
         let total: usize = self.columns.iter().map(shown_in).sum();
         if total == 0 || shape.is_empty() {
             return None;
@@ -323,9 +377,9 @@ impl Strip {
         let (mut taken, hidden): (Vec<Id>, Vec<Id>) = self.columns[a..b]
             .iter()
             .flat_map(|c| c.windows.iter().copied())
-            .partition(|w| !self.minimized.contains(w));
+            .partition(|&w| self.is_shown(w));
         let mut extra = taken.split_off(needed);
-        extra.extend(hidden); // minimized ones wait in a column after the layout
+        extra.extend(hidden); // minimized / other-desktop ones wait in a column after the layout
         let leftover_width = self.columns[b - 1].width;
 
         // With fewer windows than the shape wants, fill columns in order and drop the rest.
@@ -378,10 +432,13 @@ impl Strip {
     /// (left edge, width) of each column in strip coordinates.
     pub fn spans(&self, vw: i32) -> Vec<(i32, i32)> {
         let mut x = self.gap;
-        self.columns
-            .iter()
-            .map(|c| {
-                let w = self.width_px(c.width, vw);
+        (0..self.columns.len())
+            .map(|i| {
+                // On another virtual desktop: takes no space at all.
+                if self.is_collapsed(i) {
+                    return (x, 0);
+                }
+                let w = self.width_px(self.columns[i].width, vw);
                 let span = (x, w);
                 x += w + self.gap;
                 span
@@ -390,7 +447,7 @@ impl Strip {
     }
 
     pub fn total_width(&self, vw: i32) -> i32 {
-        self.spans(vw).last().map_or(0, |&(x, w)| x + w + self.gap)
+        self.spans(vw).iter().rev().find(|s| s.1 > 0).map_or(0, |&(x, w)| x + w + self.gap)
     }
 
     pub fn max_scroll(&self, vw: i32) -> f32 {
@@ -402,6 +459,7 @@ impl Strip {
         let max = self.max_scroll(vw);
         self.spans(vw)
             .iter()
+            .filter(|s| s.1 > 0)
             .map(|&(x, _)| ((x - self.gap) as f32).min(max))
             .chain(std::iter::once(max))
             .min_by(|a, b| (a - scroll).abs().total_cmp(&(b - scroll).abs()))
@@ -421,7 +479,7 @@ impl Strip {
             return;
         }
         let mid = scroll + vw as f32 / 2.0;
-        if let Some((i, _)) = self.spans(vw).iter().enumerate().min_by(|(_, a), (_, b)| {
+        if let Some((i, _)) = self.spans(vw).iter().enumerate().filter(|(_, s)| s.1 > 0).min_by(|(_, a), (_, b)| {
             let da = (a.0 as f32 + a.1 as f32 / 2.0 - mid).abs();
             let db = (b.0 as f32 + b.1 as f32 / 2.0 - mid).abs();
             da.total_cmp(&db)
@@ -450,10 +508,10 @@ impl Strip {
     /// The window a tabbed column is showing: its focused one, or the first not minimized.
     fn active_tab(&self, col: &Column) -> Id {
         let f = col.focused_window();
-        if !self.is_minimized(f) {
+        if self.is_shown(f) {
             return f;
         }
-        col.windows.iter().copied().find(|&id| !self.is_minimized(id)).unwrap_or(f)
+        col.windows.iter().copied().find(|&id| self.is_shown(id)).unwrap_or(f)
     }
 
     /// The maximize button: make the window's column full width, or (pressed again on a
@@ -485,7 +543,7 @@ impl Strip {
         let mut out = Vec::new();
         for (col, (x, w)) in self.columns.iter().zip(self.spans(viewport.w)) {
             // Minimized windows leave an empty gap; the others in a stack share the height.
-            let shown: Vec<Id> = col.windows.iter().copied().filter(|&id| !self.is_minimized(id)).collect();
+            let shown: Vec<Id> = col.windows.iter().copied().filter(|&id| self.is_shown(id)).collect();
             if shown.is_empty() {
                 continue;
             }
@@ -517,7 +575,7 @@ impl Strip {
         self.columns
             .iter()
             .zip(self.spans(viewport.w))
-            .filter(|(col, _)| col.shows_tabs())
+            .filter(|(col, (_, w))| col.shows_tabs() && *w > 0)
             .map(|(col, (x, w))| {
                 let sx = viewport.x + x - scroll;
                 TabBar {
@@ -840,6 +898,49 @@ mod tests {
         assert_eq!(s.focused_window(), Some(2)); // normal steps still normal
         let mut one = strip(&[1]);
         assert!(!one.focus_column_wrapping(1));
+    }
+
+    #[test]
+    fn other_desktop_windows_take_no_space_and_come_back_in_place() {
+        let mut s = strip(&[1, 2, 3]);
+        s.focused = 1;
+        s.stack_left(); // [1, 2], [3]
+        s.toggle_tabs();
+        s.columns[1].width = 1.0;
+        // Switch virtual desktop: Windows cloaks the tab group.
+        s.set_hidden(1, true);
+        s.set_hidden(2, true);
+        assert_eq!(s.focused_window(), Some(3)); // focus moved off the hidden group
+        let vp = Rect { x: 0, y: 0, w: VW, h: 800 };
+        let p = s.layout(vp);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].id, 3);
+        assert_eq!(p[0].rect.x, 10); // nothing to its left takes space
+        assert!(s.tab_bars(vp).is_empty());
+        assert_eq!(s.total_width(VW), VW);
+        assert!(!s.focus_column(-1)); // can't move onto hidden windows
+        assert!(!s.focus_column_wrapping(1)); // nothing else to wrap to
+        // Switch back: same order, stack, tabs and widths.
+        s.set_hidden(1, false);
+        s.set_hidden(2, false);
+        assert_eq!(shape_of(&s), vec![vec![1, 2], vec![3]]);
+        assert!(s.columns[0].tabbed);
+        assert_eq!(s.columns[1].width, 1.0);
+        assert_eq!(s.tab_bars(vp).len(), 1);
+    }
+
+    #[test]
+    fn navigation_and_moves_skip_other_desktop_columns() {
+        let mut s = strip(&[1, 2, 3]);
+        s.set_hidden(2, true);
+        s.focused = 0;
+        assert!(s.focus_column(1));
+        assert_eq!(s.focused_window(), Some(3));
+        assert!(s.focus_column_wrapping(1));
+        assert_eq!(s.focused_window(), Some(1)); // wraps past the hidden one too
+        assert!(s.move_column(1)); // jumps past the hidden column and swaps with 3
+        assert_eq!(shape_of(&s), vec![vec![2], vec![3], vec![1]]); // visible order: 3, 1
+        assert_eq!(s.nearest_snap(400.0, VW), 0.0); // hidden column is never a stop
     }
 
     #[test]

@@ -48,7 +48,7 @@ pub fn register(hwnd: HWND) -> bool {
     let dev = RAWINPUTDEVICE {
         usUsagePage: PAGE_DIGITIZER,
         usUsage: USAGE_TOUCHPAD,
-        dwFlags: RIDEV_INPUTSINK, // receive input even when Reel isn't focused (it never is)
+        dwFlags: RIDEV_INPUTSINK, // receive input even when SwipeDesk isn't focused (it never is)
         hwndTarget: hwnd,
     };
     unsafe { RegisterRawInputDevices(&[dev], size_of::<RAWINPUTDEVICE>() as u32) }.is_ok()

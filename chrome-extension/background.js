@@ -1,4 +1,4 @@
-// Reel Tabs: moves tabs into their own windows (Reel lays each window out on its strip)
+// SwipeDesk Tabs: moves tabs into their own windows (SwipeDesk lays each window out on its strip)
 // and sends them back. Needs no access to page content or URLs.
 
 // { poppedWindowId: windowItCameFrom } for windows created by "pop out", so "gather"
@@ -20,7 +20,7 @@ async function popOut(tabs, source) {
   const movable = tabs.length >= source.tabs.length ? tabs.slice(1) : tabs;
   const map = await poppedMap();
   for (const tab of movable) {
-    // Each new window is focused, so Reel inserts it right after the previous one,
+    // Each new window is focused, so SwipeDesk inserts it right after the previous one,
     // keeping the tabs in their original order on the strip.
     const win = await chrome.windows.create({ tabId: tab.id, focused: true, state: "normal" });
     map[win.id] = source.id;
@@ -76,7 +76,7 @@ async function gather() {
     if (!(win.id in map)) continue;
     const dest = home(win.id) ?? fallback;
     if (dest == null || dest === win.id || byId.get(dest).incognito !== win.incognito) continue;
-    // Moving the last tab out closes the window; Reel closes the gap on its strip.
+    // Moving the last tab out closes the window; SwipeDesk closes the gap on its strip.
     await chrome.tabs.move(win.tabs.map((t) => t.id), { windowId: dest, index: -1 });
     if (win.id === current.id) focusTarget = dest;
     delete map[win.id];

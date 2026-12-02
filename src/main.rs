@@ -90,6 +90,21 @@ const HOTKEYS: &[(HOT_KEY_MODIFIERS, u16, Action, &str)] = &[
     (CA, b'Q' as u16, Action::Quit, "Ctrl+Alt+Q       quit (restores windows)"),
 ];
 
+/// The message Explorer broadcasts after it (re)creates the taskbar.
+fn taskbar_created() -> u32 {
+    static MSG: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MSG.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
+/// Second choice for a shortcut whose first choice another app already owns
+/// (index into HOTKEYS, modifiers, key, label). Windows gives a key to one app only.
+const FALLBACKS: &[(usize, HOT_KEY_MODIFIERS, u16, &str)] = &[(
+    12, // Ctrl+Alt+Space (float); e.g. the Copilot app can take it
+    CAS,
+    VK_SPACE.0,
+    "Ctrl+Alt+Shift+Space  float the active window (Ctrl+Alt+Space is taken by another app)",
+)];
+
 fn own() -> HWND {
     win::hwnd(OWN.load(Ordering::Relaxed))
 }
@@ -142,11 +157,13 @@ unsafe extern "system" fn console_ctrl(_ctrl: u32) -> BOOL {
     true.into()
 }
 
-/// Reel's icon (resource 1, embedded by build.rs) at the given system-metric size.
+/// SwipeDesk's icon (resource 1, embedded by build.rs) at the given system-metric size.
 fn app_icon(cx: SYSTEM_METRICS_INDEX, cy: SYSTEM_METRICS_INDEX) -> HICON {
     unsafe {
         let instance = GetModuleHandleW(None).ok().map(Into::into);
-        LoadImageW(instance, PCWSTR(1 as *const u16), IMAGE_ICON, GetSystemMetrics(cx), GetSystemMetrics(cy), LR_DEFAULTCOLOR)
+        // MAKEINTRESOURCE(1): resources are addressed by an integer disguised as a pointer.
+        let id = PCWSTR(std::ptr::without_provenance(1));
+        LoadImageW(instance, id, IMAGE_ICON, GetSystemMetrics(cx), GetSystemMetrics(cy), LR_DEFAULTCOLOR)
             .map(|h| HICON(h.0))
             .or_else(|_| LoadIconW(None, IDI_APPLICATION))
             .unwrap_or_default()
@@ -163,7 +180,7 @@ fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
     nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY;
     nid.hIcon = app_icon(SM_CXSMICON, SM_CYSMICON);
-    let tip: Vec<u16> = "Reel - scrolling windows".encode_utf16().collect();
+    let tip: Vec<u16> = "SwipeDesk - scrolling windows".encode_utf16().collect();
     nid.szTip[..tip.len()].copy_from_slice(&tip);
     nid
 }
@@ -213,7 +230,7 @@ fn show_tray_menu(hwnd: HWND) {
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_TOGGLE, toggle);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit Reel\tCtrl+Alt+Q"));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit SwipeDesk\tCtrl+Alt+Q"));
         let mut pt = Default::default();
         let _ = GetCursorPos(&mut pt);
         let _ = SetForegroundWindow(hwnd);
@@ -243,7 +260,7 @@ fn show_tray_menu(hwnd: HWND) {
             MENU_AUTOSTART => {
                 let on = !settings::autostart::is_enabled();
                 if !settings::autostart::set(on) {
-                    MessageBoxW(Some(hwnd), w!("Couldn't change the Start with Windows setting."), w!("Reel"), MB_OK | MB_ICONWARNING);
+                    MessageBoxW(Some(hwnd), w!("Couldn't change the Start with Windows setting."), w!("SwipeDesk"), MB_OK | MB_ICONWARNING);
                 }
             }
             n if (MENU_LAYOUT_BASE..MENU_LAYOUT_BASE + strip::PRESETS.len()).contains(&n) => {
@@ -324,6 +341,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
+        // Explorer restarted (update, crash): the tray is new and empty, so add the icon again.
+        m if m == taskbar_created() => {
+            unsafe {
+                let _ = Shell_NotifyIconW(NIM_ADD, &tray_data(hwnd));
+            }
+            LRESULT(0)
+        }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
             with_app(App::on_display_change);
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
@@ -340,14 +364,36 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
 }
 
+/// Before the rename the app was "Reel". If that version is still running it would fight
+/// SwipeDesk over the same windows, so ask it to quit (it puts its windows back first).
+fn close_legacy_instance() {
+    unsafe {
+        let Ok(old) = FindWindowW(w!("ReelHiddenWindow"), PCWSTR::null()) else { return };
+        if old.is_invalid() {
+            return;
+        }
+        let _ = PostMessageW(Some(old), WM_CLOSE, WPARAM(0), LPARAM(0));
+        for _ in 0..30 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if !IsWindow(Some(old)).as_bool() {
+                break;
+            }
+        }
+    }
+}
+
 fn main() -> windows::core::Result<()> {
     unsafe {
-        let _mutex = CreateMutexW(None, true, w!("Local\\ReelScrollingWindowManager"))?;
+        let _mutex = CreateMutexW(None, true, w!("Local\\SwipeDeskScrollingWindowManager"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            MessageBoxW(None, w!("Reel is already running (see the tray icon)."), w!("Reel"), MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(None, w!("SwipeDesk is already running (see the tray icon)."), w!("SwipeDesk"), MB_OK | MB_ICONINFORMATION);
             return Ok(());
         }
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        close_legacy_instance();
+    }
+    if !cfg!(debug_assertions) {
+        settings::autostart::migrate_legacy();
     }
 
     // If anything panics, never leave windows stranded off-screen.
@@ -359,7 +405,7 @@ fn main() -> windows::core::Result<()> {
 
     let hwnd = unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class = w!("ReelHiddenWindow");
+        let class = w!("SwipeDeskHiddenWindow");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
@@ -371,7 +417,7 @@ fn main() -> windows::core::Result<()> {
         CreateWindowExW(
             WS_EX_TOOLWINDOW,
             class,
-            w!("Reel"),
+            w!("SwipeDesk"),
             WS_OVERLAPPED,
             0,
             0,
@@ -402,10 +448,18 @@ fn main() -> windows::core::Result<()> {
     })
     .collect();
 
-    println!("Reel is running. Shortcuts:");
+    println!("SwipeDesk is running. Shortcuts:");
     for (i, (mods, vk, _, label)) in HOTKEYS.iter().enumerate() {
-        let ok = unsafe { RegisterHotKey(Some(hwnd), i as i32, *mods, *vk as u32) }.is_ok();
-        println!("  {label}{}", if ok { "" } else { "   [unavailable: taken by another app]" });
+        let register = |mods: HOT_KEY_MODIFIERS, vk: u16| unsafe { RegisterHotKey(Some(hwnd), i as i32, mods, vk as u32) }.is_ok();
+        if register(*mods, *vk) {
+            println!("  {label}");
+        } else if let Some(&(_, fmods, fvk, flabel)) = FALLBACKS.iter().find(|f| f.0 == i)
+            && register(fmods, fvk)
+        {
+            println!("  {flabel}");
+        } else {
+            println!("  {label}   [unavailable: taken by another app]");
+        }
     }
     if gesture::register(hwnd) {
         println!("  3-finger swipe   slide the strip (set Windows' own 3-finger swipes to \"Nothing\")");
@@ -443,4 +497,27 @@ fn main() -> windows::core::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallbacks_point_at_the_right_shortcut() {
+        for &(i, _, _, label) in FALLBACKS {
+            assert!(matches!(HOTKEYS[i].2, Action::Cmd(Cmd::ToggleFloat)), "{label}");
+        }
+    }
+
+    #[test]
+    fn no_two_shortcuts_share_a_key() {
+        let mut seen = std::collections::HashSet::new();
+        for (mods, vk, _, label) in HOTKEYS {
+            assert!(seen.insert((mods.0, *vk)), "duplicate key: {label}");
+        }
+        for (_, mods, vk, label) in FALLBACKS {
+            assert!(!seen.contains(&(mods.0, *vk)), "fallback clashes: {label}");
+        }
+    }
 }

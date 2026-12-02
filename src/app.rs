@@ -1,4 +1,4 @@
-//! Reel's state machine: reacts to window events and shortcuts, keeps the strip laid out.
+//! SwipeDesk's state machine: reacts to window events and shortcuts, keeps the strip laid out.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -234,7 +234,7 @@ impl App {
         self.stop_anim();
     }
 
-    /// Make `monitor`'s screen the active one. False if Reel doesn't know that monitor.
+    /// Make `monitor`'s screen the active one. False if SwipeDesk doesn't know that monitor.
     fn activate_monitor(&mut self, monitor: isize) -> bool {
         if monitor == self.monitor {
             return true;
@@ -322,7 +322,7 @@ impl App {
 
     pub fn command(&mut self, cmd: Cmd) {
         if !self.enabled {
-            log!("key    {cmd:?} ignored: Reel is paused (Ctrl+Alt+P to resume)");
+            log!("key    {cmd:?} ignored: SwipeDesk is paused (Ctrl+Alt+P to resume)");
             return;
         }
         if self.sync_minimized() {
@@ -408,6 +408,10 @@ impl App {
     /// Float the active window (off the strip, centred, left alone), or dock a floating one back.
     fn toggle_float(&mut self) {
         let id = win::foreground();
+        // Work on the screen the window is on (it may not be the active one).
+        if !self.activate_window(id) {
+            self.activate_monitor(win::monitor_of(id));
+        }
         if self.floating.remove(&id) {
             log!("dock   {:>10x} {}", id, win::title(id));
             if self.should_manage(id) {
@@ -481,6 +485,22 @@ impl App {
                 self.strip.focus_window(id);
                 self.relayout(true);
             }
+            // Switching virtual desktops cloaks/uncloaks windows. Keep their place on the strip
+            // (taking no space) instead of treating them as closed, so switching back restores
+            // order, stacks, tabs and widths.
+            EVENT_OBJECT_CLOAKED if self.activate_window(id) => {
+                if self.strip.set_hidden(id, true) {
+                    log!("cloak  {:>10x}", id);
+                    self.relayout(false);
+                }
+            }
+            EVENT_OBJECT_UNCLOAKED if self.activate_window(id) => {
+                if self.strip.set_hidden(id, false) {
+                    log!("uncloak {:>9x}", id);
+                    self.placed.remove(&id);
+                    self.relayout(false);
+                }
+            }
             EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED | EVENT_SYSTEM_MINIMIZEEND => {
                 let known = self.strip.contains(id) || self.others.iter().any(|s| s.strip.contains(id));
                 if !known && !self.pending.iter().any(|&(p, _)| p == id) {
@@ -490,7 +510,7 @@ impl App {
                     }
                 }
             }
-            EVENT_OBJECT_DESTROY | EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => {
+            EVENT_OBJECT_DESTROY | EVENT_OBJECT_HIDE => {
                 self.pending.retain(|&(p, _)| p != id);
                 if event == EVENT_OBJECT_DESTROY {
                     self.floating.remove(&id);
@@ -758,6 +778,7 @@ impl App {
             .columns
             .iter()
             .flat_map(|c| c.windows.iter().copied())
+            .filter(|id| !self.strip.hidden.contains(id)) // not windows on other desktops
             .map(|id| overview::Item { id, title: win::title(id), minimized: self.strip.is_minimized(id) })
             .collect();
         let selected = items.iter().position(|i| Some(i.id) == focused).unwrap_or(0);
@@ -936,12 +957,14 @@ impl App {
 
     fn snapshot(&self) -> overlay::Snapshot {
         let vw = self.viewport.w;
+        // Columns on another virtual desktop take no space and aren't counted ("2 / 4").
+        let visible: Vec<usize> = (0..self.strip.columns.len()).filter(|&i| !self.strip.is_collapsed(i)).collect();
+        let focused = visible.iter().position(|&i| i == self.strip.focused).unwrap_or(0);
+        let spans = self.strip.spans(vw);
         overlay::Snapshot {
-            columns: self
-                .strip
-                .columns
+            columns: visible
                 .iter()
-                .zip(self.strip.spans(vw))
+                .map(|&i| (&self.strip.columns[i], spans[i]))
                 .map(|(c, (x, w))| overlay::Column {
                     x: x as f32,
                     w: w as f32,
@@ -953,7 +976,7 @@ impl App {
                     },
                 })
                 .collect(),
-            focused: self.strip.focused,
+            focused,
             scroll: self.strip.scroll.round(),
             view_w: vw as f32,
             total: self.strip.total_width(vw) as f32,

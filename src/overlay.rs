@@ -54,7 +54,7 @@ fn hwnd() -> HWND {
 pub fn create() {
     unsafe {
         let Ok(instance) = GetModuleHandleW(None) else { return };
-        let class = w!("ReelIndicator");
+        let class = w!("SwipeDeskIndicator");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
@@ -66,7 +66,7 @@ pub fn create() {
         let Ok(h) = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
             class,
-            w!("Reel position"),
+            w!("SwipeDesk position"),
             WS_POPUP,
             0,
             0,

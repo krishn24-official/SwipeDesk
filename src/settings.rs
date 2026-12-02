@@ -1,4 +1,4 @@
-//! Persistent settings in %APPDATA%\Reel\settings.txt as simple `key=value` lines.
+﻿//! Persistent settings in %APPDATA%\SwipeDesk\settings.txt as simple `key=value` lines.
 
 use std::path::PathBuf;
 
@@ -35,15 +35,21 @@ impl Default for Settings {
 }
 
 pub fn path() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("SwipeDesk").join("settings.txt"))
+}
+
+/// Where versions before the rename (when the app was called Reel) kept settings.
+fn legacy_path() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Reel").join("settings.txt"))
 }
 
 impl Settings {
     pub fn load() -> Self {
-        let Some(text) = path().and_then(|p| std::fs::read_to_string(p).ok()) else {
-            return Self::default();
-        };
-        Self::parse(&text)
+        // Fall back to the pre-rename file once; the next save writes the new location.
+        let text = path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .or_else(|| legacy_path().and_then(|p| std::fs::read_to_string(p).ok()));
+        text.map_or_else(Self::default, |t| Self::parse(&t))
     }
 
     /// Unknown keys and bad values are ignored, keeping the default for that setting.
@@ -79,9 +85,9 @@ impl Settings {
         s
     }
 
-    pub fn to_text(&self) -> String {
+    pub fn to_text(self) -> String {
         format!(
-            "# Reel settings. Edit, save, then Pause + Resume Reel (or restart it).\n\
+            "# SwipeDesk settings. Edit, save, then Pause + Resume SwipeDesk (or restart it).\n\
              \n\
              # Every window full screen; swiping flips between them like pages.\n\
              full_screen_mode={}\n\
@@ -107,7 +113,7 @@ impl Settings {
         )
     }
 
-    pub fn save(&self) {
+    pub fn save(self) {
         let Some(p) = path() else { return };
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -152,10 +158,29 @@ pub mod autostart {
     use windows::core::{HSTRING, w};
 
     const RUN_KEY: windows::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-    const VALUE: windows::core::PCWSTR = w!("Reel");
+    const VALUE: windows::core::PCWSTR = w!("SwipeDesk");
+    /// The entry written before the rename; it points at the old reel.exe.
+    const LEGACY_VALUE: windows::core::PCWSTR = w!("Reel");
+
+    fn exists(value: windows::core::PCWSTR) -> bool {
+        unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, value, RRF_RT_REG_SZ, None, None, None) == ERROR_SUCCESS }
+    }
 
     pub fn is_enabled() -> bool {
-        unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, VALUE, RRF_RT_REG_SZ, None, None, None) == ERROR_SUCCESS }
+        exists(VALUE)
+    }
+
+    /// If "Start with Windows" was on under the old name, move it to this exe and drop the
+    /// old entry, so login doesn't start a stale reel.exe (or two copies).
+    pub fn migrate_legacy() {
+        if exists(LEGACY_VALUE) {
+            let moved = set(true);
+            if moved {
+                unsafe {
+                    let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, LEGACY_VALUE);
+                }
+            }
+        }
     }
 
     pub fn set(enabled: bool) -> bool {

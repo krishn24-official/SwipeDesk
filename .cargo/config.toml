@@ -1,4 +1,4 @@
-# Link the C runtime into reel.exe so it runs on any Windows PC without the
+# Link the C runtime into swipedesk.exe so it runs on any Windows PC without the
 # Visual C++ Redistributable installed.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
