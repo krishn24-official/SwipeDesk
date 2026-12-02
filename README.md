@@ -9,7 +9,7 @@ Free and open source (MIT). Never connects to the internet ([PRIVACY.md](PRIVACY
 ## Download
 
 1. Get **SwipeDesk-…-windows-x64.zip** from the
-   [latest release](https://github.com/krishn24-official/Window-Slider/releases/latest) and unzip it.
+   [latest release](https://github.com/krishn24-official/SwipeDesk/releases/latest) and unzip it.
 2. Double-click **swipedesk.exe**. The SwipeDesk icon appears in the tray (under the **^** by the clock).
 3. Optional: right-click the tray icon → **Start with Windows**.
 

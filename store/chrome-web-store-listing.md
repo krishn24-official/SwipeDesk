@@ -27,7 +27,7 @@ Everything to paste into the Chrome Web Store developer dashboard
 > Best with SwipeDesk, a free scrolling window manager for Windows 10/11: each popped-out tab lands
 > on SwipeDesk's strip next to the one you're on, so you can swipe between tabs with three fingers,
 > put four of them in a grid, or see them all in an overview.
-> Download SwipeDesk: https://github.com/krishn24-official/Window-Slider/releases/latest
+> Download SwipeDesk: https://github.com/krishn24-official/SwipeDesk/releases/latest
 >
 > Private by design: SwipeDesk Tabs can't read your pages, URLs or tab titles, and collects nothing.
 > Shortcuts can be changed at chrome://extensions/shortcuts.
@@ -57,9 +57,9 @@ pages without personal information (no email, CV or account pages).
 unrelated purposes, and not used for creditworthiness.
 
 **Privacy policy URL:**
-https://github.com/krishn24-official/Window-Slider/blob/main/PRIVACY.md
+https://github.com/krishn24-official/SwipeDesk/blob/main/PRIVACY.md
 (this link works once the code is merged into `main`; until then use the `dev` branch link:
-https://github.com/krishn24-official/Window-Slider/blob/dev/PRIVACY.md)
+https://github.com/krishn24-official/SwipeDesk/blob/dev/PRIVACY.md)
 
 ## Distribution tab
 

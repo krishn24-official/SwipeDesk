@@ -9,4 +9,4 @@ URLs or titles of your tabs (it requests no permission for that). It only rememb
 is open, which windows it created so it can gather them back. Nothing is collected, stored
 online, sold or shared.
 
-Questions: open an issue at https://github.com/krishn24-official/Window-Slider/issues
+Questions: open an issue at https://github.com/krishn24-official/SwipeDesk/issues
