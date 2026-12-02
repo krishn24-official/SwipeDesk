@@ -364,6 +364,36 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
 }
 
+/// First launch: say what just happened and how to use it, because SwipeDesk has no
+/// window of its own (only a tray icon that Windows hides under ^). Shown once.
+fn welcome_once() {
+    let shown = with_app(|a| a.settings.welcome_shown).unwrap_or(true);
+    if shown || cfg!(debug_assertions) {
+        return;
+    }
+    let text = HSTRING::from(
+        "SwipeDesk is running. Your windows now sit side by side on one long strip.\n\n\
+         \u{2022} 3-finger swipe left / right: move between windows\n\
+         \u{2022} 3-finger swipe up: see all your windows\n\
+         \u{2022} Ctrl+Alt+Left / Right: the same with the keyboard\n\
+         \u{2022} Ctrl+Alt+2, 4 or 6: two side by side, or a grid\n\
+         \u{2022} Ctrl+Alt+Q: quit (your windows go back where they were)\n\n\
+         SwipeDesk lives in the tray: click the ^ next to the clock, then right-click its icon \
+         for options, Start with Windows, and Quit.\n\n\
+         For 3-finger swipes, Windows' own three-finger swipes must be set to \"Nothing\".\n\
+         Open the touchpad settings now?",
+    );
+    // No borrow is held here: the message box runs its own message loop.
+    let answer = unsafe { MessageBoxW(Some(own()), &text, w!("Welcome to SwipeDesk"), MB_YESNO | MB_ICONINFORMATION) };
+    if answer == IDYES {
+        let _ = std::process::Command::new("explorer.exe").arg("ms-settings:devices-touchpad").spawn();
+    }
+    with_app(|a| {
+        a.settings.welcome_shown = true;
+        a.settings.save();
+    });
+}
+
 /// Before the rename the app was "Reel". If that version is still running it would fight
 /// SwipeDesk over the same windows, so ask it to quit (it puts its windows back first).
 fn close_legacy_instance() {
@@ -482,6 +512,7 @@ fn main() -> windows::core::Result<()> {
     } else {
         None
     };
+    welcome_once();
 
     unsafe {
         let mut msg = MSG::default();

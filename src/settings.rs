@@ -18,6 +18,8 @@ pub struct Settings {
     pub alt_wheel: bool,
     /// Past the last window comes the first again (and the other way round).
     pub wrap_around: bool,
+    /// The first-run welcome message has been shown.
+    pub welcome_shown: bool,
 }
 
 impl Default for Settings {
@@ -30,6 +32,7 @@ impl Default for Settings {
             gap: 8,
             alt_wheel: true,
             wrap_around: true,
+            welcome_shown: false,
         }
     }
 }
@@ -69,6 +72,7 @@ impl Settings {
                 "reverse_swipe" => s.reverse_swipe = flag(value, s.reverse_swipe),
                 "alt_wheel" => s.alt_wheel = flag(value, s.alt_wheel),
                 "wrap_around" => s.wrap_around = flag(value, s.wrap_around),
+                "welcome_shown" => s.welcome_shown = flag(value, s.welcome_shown),
                 "swipe_speed" => {
                     if let Ok(v) = value.parse::<f32>() {
                         s.swipe_speed = v.clamp(0.2, 6.0);
@@ -102,14 +106,17 @@ impl Settings {
              # Alt + mouse wheel moves along the strip.\n\
              alt_wheel={}\n\
              # After the last window comes the first again (keys, wheel, and swiping past the end).\n\
-             wrap_around={}\n",
+             wrap_around={}\n\
+             # Set to false to see the welcome message again on next start.\n\
+             welcome_shown={}\n",
             self.full_screen_mode,
             self.show_indicator,
             self.swipe_speed,
             self.reverse_swipe,
             self.gap,
             self.alt_wheel,
-            self.wrap_around
+            self.wrap_around,
+            self.welcome_shown
         )
     }
 
@@ -134,6 +141,7 @@ mod tests {
             gap: 0,
             reverse_swipe: true,
             wrap_around: false,
+            welcome_shown: true,
             ..Default::default()
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
